@@ -29,6 +29,7 @@ extension SelfTest {
                                               spacing: 0, depths: ExplodedRenderer.layout(of: d).map(\.depth), distance: 1e9)
                     var r = ExplodedRenderer.Request(document: d, projection: p, viewport: size, scale: scale, stage: grey)
                     r.iconBackdrop = IconBackdrop(color: grey)
+                    r.amount = 0
                     let name = "\(platform.title), \(appearance.title), \(Int(size.width)) pixels"
                     guard let canvas = engine.render(d, scale: scale, cached: false).image.map({ FloatPixels($0) }),
                           let stack = renderer.render(r).picture.flatMap(FloatPixels.init(raw:)), stack.w == canvas.w, stack.h == canvas.h else {

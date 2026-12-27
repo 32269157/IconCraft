@@ -9,13 +9,21 @@ extension MeasuredStack {
     #include <metal_stdlib>
     using namespace metal;
     constant bool colour [[function_constant(0)]];
+    constant bool grouped [[function_constant(1)]];   // `addLayer`: a glass that shows its group's glass behind it
     constexpr sampler flat(filter::linear, address::clamp_to_edge);
     constexpr sampler deep(filter::linear, mip_filter::linear, max_anisotropy(4), address::clamp_to_edge);
     typedef texture2d<float, access::read> In;
     typedef texture2d<float, access::write> Out;
     typedef texture2d<float> Tex;
-    struct Plane { float4 x, y, origin, view; float veil; int mode, glass, look; float4 box; float fade; int cast; float filled; };
-    constant int BENDS = 1, BLURS = 2, SPLITS = 4;   // Plane.look
+    // from: the way back, from the view's pixels to shares of the canvas. rims, through: how much of the light on the icon's
+    // edge its layer has, and how much its glass shows of its group's glass behind it (`lower`: that many layers of it).
+    struct Plane {
+        float4 x, y, origin, view; float veil; int mode, glass, look; float4 box; float fade; int cast; float filled, rims;
+        float through, blur; int lower; float beside; float4 from[3], ground[3]; float2 middle, unused;
+    };
+    constant int BENDS = 1, BLURS = 2, SPLITS = 4, BLENDED = 8;   // Plane.look (BLENDED: its group has a blend mode)
+    // A layer behind a glass of its group: its plane and its pictures (null: none).
+    struct Lower { Plane u; Tex fills, lights, marks, artwork, tint, map, soft, softFills, softLights; };
     constant int MULTIPLIED = 1, ALONE = 2, ALONE_MULTIPLIED = 3, ALONE_OVER = 4;   // `Cast`
 
     // ---- Measuring
@@ -157,9 +165,31 @@ extension MeasuredStack {
         out.write(float4(v.xy, inside, v.w), p);
     }
 
-    // What the canvas shows more than the stack laid flat, where the canvas is opaque.
-    kernel void measureRest(uint2 p [[thread_position_in_grid]], In flatStack [[texture(0)]], In canvas [[texture(1)]], Out out [[texture(2)]]) {
-        float4 c = canvas.read(p); out.write(float4(c.a > 0.999 ? c.rgb - flatStack.read(p).rgb : float3(0), 0), p);
+    // What the canvas shows more than the stack laid flat, both over black. w: how much more it shows of what is beside the icon,
+    // at its edge (`overGrey`: the stack over a grey of 0.4).
+    kernel void measureRest(uint2 p [[thread_position_in_grid]], In overBlack [[texture(0)]], In overGrey [[texture(1)]], In canvas [[texture(2)]], Out out [[texture(3)]]) {
+        float4 c = canvas.read(p), g = overGrey.read(p); float3 b = overBlack.read(p).rgb;
+        float shows = meanOf(g.rgb + (1 - g.w) * 0.4 - b) / 0.4;
+        out.write(c.a > 0.001 ? float4(c.rgb - b, c.a > 0.999 && shows < 0.02 ? 0 : 1 - c.a - shows) : float4(0), p);
+    }
+
+    // The light on the icon's edge alone, from the icon in one colour with nothing on it. x: in a colour what it adds or, below 0,
+    // takes; in Tinted Dark the same, white being 1; in the others how far it takes what is there to `lit`. y, in a colour: the
+    // thin line at the edge, which shows on what is nearly black (`line`) or nearly white. info.w 1: Tinted Dark.
+    kernel void measureRim(uint2 p [[thread_position_in_grid]], constant float4& info [[buffer(0)]], constant float4& w [[buffer(2)]], In icon [[texture(0)]], In line [[texture(1)]], Out out [[texture(2)]]) {
+        int2 last = int2(icon.get_width(), icon.get_height()) - 1; int2 mid = last / 2;
+        if (info.w > 0) mid.y = clamp(int(p.y), last.y * 7 / 100, last.y * 93 / 100);   // (that plate gets darker from top to bottom)
+        float3 plain = icon.read(uint2(mid)).rgb; float4 s = 0; float l = 0;
+        for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) if ((x == 0 && y == 0) || icon.read(p).a < 0.5) {   // (where the shape is cut, from the pixels next to it)
+            uint2 q = uint2(clamp(int2(p) + int2(x, y), int2(0), last)); float4 c = icon.read(q); s += c; if (colour) l += line.read(q).r;
+        }
+        if (s.a < 0.01) { out.write(float4(0), p); return; }
+        float3 c = s.rgb / s.a, more = c - plain; float2 v;
+        if (colour) v = float2(meanOf(more), saturate(l / s.a / 0.15));
+        else if (info.w > 0) v = float2(dot(more / (1 - plain), w.rgb), 0);
+        else { float y = dot(plain, float3(0.2126, 0.7152, 0.0722)); v = float2(saturate(dot(more, float3(0.2126, 0.7152, 0.0722)) / (min(0.2 + 1.15 * y, 1.083) - y)), 0); }
+        v *= smoothstep(0.002, 0.006, abs(v));   // (the renders have a little noise)
+        out.write(float4(v, 0, 1), p);
     }
 
     // Where System Glass changes what is behind it: three pictures and what the glass makes of them, a little wider.
@@ -176,27 +206,44 @@ extension MeasuredStack {
 
     // Where the view sees a point of the plane (shares of the canvas), as shares of the view.
     static float2 seenAt(float2 uv, constant Plane& u) { float3 q = u.x.xyz * uv.x + u.y.xyz * uv.y + u.origin.xyz; return q.xy / q.z * u.view.zw; }
+    // Whether a place in the view lies on the icon, and not at its very edge, where the pixels have some of what is beside it.
+    static bool onIcon(float2 p, constant Plane& u, Tex shape) {
+        float3 q = u.ground[0].xyz * p.x + u.ground[1].xyz * p.y + u.ground[2].xyz; if (q.z <= 1e-9) return false;
+        float2 uv = 0.5 + (q.xy / q.z - 0.5) * 1.012;
+        return all(uv >= 0) && all(uv <= 1) && (is_null_texture(shape) || shape.sample(flat, uv, level(0)).a > 0.998);
+    }
+    // The picture below at a place in the view. The stack laid flat, a glass whose blur or bending reaches beyond the icon shows
+    // what is at the icon's edge there, as in the system's picture, not what is beside it: that comes with `Plane.beside`, 0 flat
+    // … 1 open.
+    static float4 seenBelow(float2 at, constant Plane& u, Tex below, Tex shape) {
+        float4 c = below.sample(flat, at); float2 p = at * u.view.xy;
+        if (!colour || u.beside >= 1 || onIcon(p, u, shape)) return c;
+        float2 near = u.middle, far = p;
+        for (int i = 0; i < 9; i++) { float2 q = (near + far) / 2; if (onIcon(q, u, shape)) near = q; else far = q; }
+        return mix(below.sample(flat, near * u.view.zw), c, u.beside);
+    }
     // The picture below as the plane has it behind it; for a blurring glass that bends too, bent. (red, blue: where a
     // glass that splits colours takes those from, `map` being green's.)
-    kernel void gatherBelow(uint2 p [[thread_position_in_grid]], constant Plane& u [[buffer(0)]],
-        Tex below [[texture(0)]], Out out [[texture(1)]], Tex map [[texture(2)]], Tex red [[texture(3)]], Tex blue [[texture(4)]]) {
-        float2 size = float2(out.get_width(), out.get_height()); float4 s = 0;
+    // `from`, here and in the next ones: the first pixel, as only the part its glass lies in is drawn.
+    kernel void gatherBelow(uint2 at0 [[thread_position_in_grid]], constant Plane& u [[buffer(0)]], constant uint2& from [[buffer(5)]],
+        Tex below [[texture(0)]], Out out [[texture(1)]], Tex map [[texture(2)]], Tex red [[texture(3)]], Tex blue [[texture(4)]], Tex shape [[texture(5)]]) {
+        uint2 p = at0 + from; float2 size = float2(out.get_width(), out.get_height()); float4 s = 0;
         for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) {
             float2 uv = (float2(p) + (float2(x, y) + 0.5) / 4) / size, at = uv; float m = 1;
             if (u.look & BENDS) { float4 b = map.sample(flat, uv); m = b.z; at += b.xy; }
             if (m <= 0) continue;
-            float3 c = below.sample(flat, seenAt(at, u)).rgb;
+            float3 c = seenBelow(seenAt(at, u), u, below, shape).rgb;
             if (u.look & SPLITS) {
-                c.r = below.sample(flat, seenAt(uv + red.sample(flat, uv).xy, u)).r;
-                c.b = below.sample(flat, seenAt(uv + blue.sample(flat, uv).xy, u)).b;
+                c.r = seenBelow(seenAt(uv + red.sample(flat, uv).xy, u), u, below, shape).r;
+                c.b = seenBelow(seenAt(uv + blue.sample(flat, uv).xy, u), u, below, shape).b;
             }
             s += float4(c, 1) * m;
         }
         out.write(s / 16, p);
     }
     // info: the direction, the reach.
-    kernel void blurBelow(uint2 p [[thread_position_in_grid]], constant int4& info [[buffer(0)]], constant float* k [[buffer(1)]], In in [[texture(0)]], Out out [[texture(1)]]) {
-        float4 s = in.read(p) * k[0]; int2 last = int2(in.get_width(), in.get_height()) - 1;
+    kernel void blurBelow(uint2 at0 [[thread_position_in_grid]], constant int4& info [[buffer(0)]], constant float* k [[buffer(1)]], constant uint2& from [[buffer(5)]], In in [[texture(0)]], Out out [[texture(1)]]) {
+        uint2 p = at0 + from; float4 s = in.read(p) * k[0]; int2 last = int2(in.get_width(), in.get_height()) - 1;
         for (int i = 1; i <= info.z; i++)
             s += (in.read(uint2(clamp(int2(p) + info.xy * i, int2(0), last))) + in.read(uint2(clamp(int2(p) - info.xy * i, int2(0), last)))) * k[i];
         out.write(s, p);
@@ -220,7 +267,7 @@ extension MeasuredStack {
     // fills those of the group.) From a group's first layer to its end picture.x is how much its artwork covers, and in a
     // colour y, z and w how much its shadow takes of each of the three. edge, in a colour: how dark the dark edges under
     // the group have made the picture (between groups that is in picture.w), y: the dark band around the group's glass,
-    // z: the dark edges on it.
+    // z: the dark edges on it, w: how much its shadow covers where that lies over the picture in its colour (picture.yzw).
     struct S { float4 picture [[color(0)]]; float4 fills [[color(1)]]; float4 lights [[color(2)]]; float4 seen [[color(3)]]; float4 edge [[color(4)]]; };
 
     // A colour's dark edge, 0…1 dark: darker, down to below black, and more vivid. The renders over black and white show
@@ -243,11 +290,15 @@ extension MeasuredStack {
     // The picture behind the icon.
     fragment S addStage(V v [[stage_in]], S s, In stage [[texture(0)]]) { S o = s; o.picture = float4(stage.read(uint2(v.p.xy)).rgb, 0); return o; }
 
+    // Tinted Dark's light on the plate: what it adds, and as much of the light on its edge as the layers have of that (`rims`),
+    // so that what lies over it hides that too.
+    static float lightOf(Tex light, Tex rim, float2 uv, float4 w, float rims) { return max(dot(light.sample(flat, uv).rgb, w.rgb) + (rims > 0 ? rims * rim.sample(deep, uv).x : 0), 0.0); }
+
     // The bottom plane: the icon's background, or in Tinted Dark the light on its plate.
-    fragment S addBase(V v [[stage_in]], S s, constant float4& w [[buffer(0)]], Tex base [[texture(0)]], Tex shape [[texture(3)]]) {
+    fragment S addBase(V v [[stage_in]], S s, constant float4& w [[buffer(0)]], constant float& rims [[buffer(1)]], Tex base [[texture(0)]], Tex shape [[texture(3)]], Tex rim [[texture(11)]]) {
         S o = s; float cut = inside(v.uv, shape);
         if (colour) { float4 c = base.sample(deep, v.uv) * cut; o.picture.rgb = c.rgb + (1 - c.a) * s.picture.rgb; }
-        else o.picture.r = max(dot(base.sample(flat, v.uv).rgb, w.rgb), 0.0) * cut;
+        else o.picture.r = lightOf(base, rim, v.uv, w, rims) * cut;
         return o;
     }
 
@@ -275,52 +326,63 @@ extension MeasuredStack {
     }
 
     // The picture below through a glass that bends it. Where one pixel of the glass gathers many of the picture, 25 of them.
-    static float3 bent(float2 uv, float2 dx, float2 dy, constant Plane& u, Tex below, Tex map) {
+    static float3 bent(float2 uv, float2 dx, float2 dy, constant Plane& u, Tex below, Tex map, Tex shape) {
         float2 px = 1 / float2(map.get_width(), map.get_height()), q = uv + map.sample(flat, uv).xy;
         float2 gx = (map.sample(flat, uv + float2(px.x, 0)).xy - map.sample(flat, uv - float2(px.x, 0)).xy) / (2 * px.x);
         float2 gy = (map.sample(flat, uv + float2(0, px.y)).xy - map.sample(flat, uv - float2(0, px.y)).xy) / (2 * px.y);
         float steep = max(max(abs(gx.x), abs(gx.y)), max(abs(gy.x), abs(gy.y)));
-        if (steep <= 0.5 || steep >= 24) return below.sample(flat, seenAt(q, u)).rgb;
+        if (steep <= 0.5 || steep >= 24) return seenBelow(seenAt(q, u), u, below, shape).rgb;
         float3 s = 0;
         for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
             float2 r = (dx * x + dy * y) / 5;
-            s += below.sample(flat, seenAt(q + r + gx * r.x + gy * r.y, u)).rgb;
+            s += seenBelow(seenAt(q + r + gx * r.x + gy * r.y, u), u, below, shape).rgb;
         }
         return s / 25;
     }
 
-    fragment S addLayer(V v [[stage_in]], S s, constant Plane& u [[buffer(0)]],
-        Tex fills [[texture(0)]], Tex lights [[texture(1)]], Tex marks [[texture(2)]], Tex shape [[texture(3)]],
-        Tex below [[texture(4)]], Tex map [[texture(5)]], Tex blurred [[texture(6)]], Tex artwork [[texture(7)]], Tex red [[texture(8)]], Tex blue [[texture(9)]], Tex tint [[texture(10)]]) {
-        float2 at = (v.uv - u.box.xy) / u.box.zw; float4 a = fills.sample(deep, at), b = lights.sample(deep, at), m = marks.sample(deep, at);
-        float3 artFill = u.mode != 0 ? artwork.sample(deep, at).rgb : float3(0);
-        float2 dx = dfdx(v.uv), dy = dfdy(v.uv);
-        float cut = inside(v.uv, shape) * u.fade;
-        if (cut <= 0) return s;
-        float3 takes = m.x, over = 0;
+    // A layer where the view sees it. rim: `measureRim`'s, times how much of it counts.
+    struct Here { float4 a, b, m; float3 artwork, takes, over; float2 rim; float cut; };
+    // inner: behind a glass, where neighbouring pixels may show quite another place (dx, dy: how far the next ones are here).
+    template <bool inner> static bool reads(constant Plane& u, Tex fills, Tex lights, Tex marks, Tex artwork, Tex tint, Tex shape, Tex rim, float2 uv, float2 dx, float2 dy, thread Here& h) {
+        float2 at = (uv - u.box.xy) / u.box.zw; gradient2d g(dx / u.box.zw, dy / u.box.zw), whole(dx, dy);
+        float2 e = saturate(0.5 + min(uv, 1 - uv) / max(abs(dx) + abs(dy), 1e-6)); float cut = e.x * e.y * u.fade;
+        if (inner && (cut <= 0 || any(at < -0.01) || any(at > 1.01))) return false;
+        if (inner) { h.a = fills.sample(deep, at, g); h.b = lights.sample(deep, at, g); h.m = marks.sample(deep, at, g); }
+        else { h.a = fills.sample(deep, at); h.b = lights.sample(deep, at); h.m = marks.sample(deep, at); }
+        h.artwork = u.mode == 0 ? float3(0) : inner ? artwork.sample(deep, at, g).rgb : artwork.sample(deep, at).rgb;
+        if (!is_null_texture(shape)) cut *= inner ? shape.sample(deep, uv, whole).a : shape.sample(deep, uv).a;
+        if (cut <= 0) return false;
+        h.takes = h.m.x; h.over = 0;
         if (colour && u.cast != 0 && u.cast != ALONE) {
-            over = tint.sample(deep, at).rgb;
-            if (u.cast != ALONE_OVER) takes = saturate(m.x - over);
-            if (u.cast == MULTIPLIED) a.rgb -= (1 - a.w) * over;
+            h.over = tint.sample(deep, at, g).rgb;
+            if (u.cast != ALONE_OVER) h.takes = saturate(h.m.x - h.over);
+            if (u.cast == MULTIPLIED) h.a.rgb -= (1 - h.a.w) * h.over;
         }
-        takes *= cut; a *= cut; b *= cut; m *= cut; artFill *= cut;
-        S o = s;
+        h.takes *= cut; h.a *= cut; h.b *= cut; h.m *= cut; h.artwork *= cut; h.over *= cut; h.cut = cut;
+        h.rim = u.rims > 0 ? rim.sample(deep, uv, whole).xy * u.rims : float2(0);
+        return true;
+    }
 
-        // What the glass shows of the groups below.
-        float glass = u.look > 0 ? m.w : 0;
-        if (glass > 0.002 && s.seen.w < 1) {
-            float3 here = below.sample(flat, v.p.xy * u.view.zw).rgb, shown = here;
-            if (u.look & BLURS) { float4 f = blurred.sample(flat, v.uv); if (f.w > 1e-4) shown = f.rgb / f.w; }
-            else {
-                shown = bent(v.uv, dx, dy, u, below, map);
-                if (u.look & SPLITS) { shown.r = bent(v.uv, dx, dy, u, below, red).r; shown.b = bent(v.uv, dx, dy, u, below, blue).b; }
-            }
-            o.seen.rgb += glass * (1 - s.seen.w) * (shown - here);
-            o.seen.w = max(s.seen.w, glass);
-        }
-        // (The shadow that lies over it, at once: nothing keeps both how much it covers and its colour until the end.)
-        if (colour && u.cast == ALONE_OVER) { o.seen.rgb = (1 - m.x) * o.seen.rgb + cut * over; takes = 0; }
+    // The light on the icon's edge on a colour there.
+    static float3 rimmed(float3 c, float2 rim) {
+        c += rim.x; float y = greyOf(c);
+        c = mix(c, float3(0), rim.y * 0.12 * saturate((y - 0.9) / 0.1)); return mix(c, float3(1), rim.y * 0.15 * saturate((0.1 - y) / 0.1));
+    }
+    // The same on a layer's fill `a`. A grey's light is the plate's, which shows through it: this is what is missing for as much as it
+    // hides. plate: how light that is there; below 0: Tinted Dark, whose light adds up.
+    static float4 rimmed(float4 a, float2 rim, float veil, float plate) {
+        if (a.w < 1e-4 || !any(rim != 0)) return a;
+        if (colour) return float4(rimmed(a.rgb / a.w, rim) * a.w, a.w);
+        if (plate < 0) { a.r = clamp(a.r + a.w * rim.x, 0.0, max(a.r, 1.25 * a.w)); return a; }
+        float white = saturate(veil * a.r), c = mix(plate, 1.0859, white), own = max(min(0.2 + 1.15 * plate, 1.083) - plate, 0.0);
+        float more = max(min(0.2 + 1.15 * c, 1.083) - c, 0.0) - (1 - white) * own;
+        a.r = max(a.r, min(a.r + rim.x * max(more, 0.0) / max(1.0859 - plate - rim.x * own, 0.05) / veil, 1 / veil)); return a;
+    }
 
+    // A layer over the group's so far.
+    static S onto(S s, constant Plane& u, Here h, float plate) {
+        S o = s; float4 a = h.a, b = h.b, m = h.m;
+        if (!(u.look & BLENDED)) a = rimmed(a, h.rim * (u.mode == 0 ? 1 : 1 - s.fills.w), u.veil, plate);   // (what is blended shows the light below it)
         // Its fill over the group's fills so far.
         float art = m.y, cover = s.fills.w, covers = a.w + (1 - art) * cover; float3 under = s.fills.rgb, fill = a.rgb + (1 - art) * under;
         if ((u.mode == 3 || u.mode == 6) && cover > 0.001 && art > 0.001) {
@@ -328,18 +390,19 @@ extension MeasuredStack {
             // shape filled with a colour is that colour, added whole and then seen through the shape (`through`). A grey's
             // are cut at black and white, but not below what was there: where a glow ends, too little of it is left to tell
             // what its group lets through, and the light under it lost a line.
-            float through = u.filled > 0 ? min(art / u.filled, 1.0) : cut, most = saturate(a.w / art);
+            float through = u.filled > 0 ? min(art / u.filled, 1.0) : h.cut, most = saturate(a.w / art);
             float4 own = a / through; float whole = min(own.w + cover, max(most, cover));
             float3 both = u.mode == 6 ? own.rgb + under : whole - (cover - under) - (own.w - own.rgb);
             if (!colour) both = u.mode == 6 ? min(both, max(most, under)) : max(both, 0.0);
             fill = mix(under, both, through); covers = mix(cover, whole, through);
         } else if (u.mode != 0 && cover > 0.001 && art > 0.001) {
-            float3 own = artFill / art;
+            float3 own = h.artwork / art;
             fill += art * cover * (mixed(u.mode, under / cover, own) - (u.mode == 9 ? saturate(own) : own));
             if (u.mode == 9) fill = clamp(fill, 0.0, covers);
         }
-        // Highlights and dark edges: over the fills; an upper glass hides those under it wherever it is.
-        float k = u.glass ? 1 - u.fade * min(m.w / u.fade * 50, 1.0) : 1;
+        // Highlights and dark edges: over the fills; an upper glass hides those under it wherever it is, or with `through` as much of
+        // them as its fill hides.
+        float k = u.glass ? 1 - u.fade * min(m.w / u.fade * 50, 1.0) * (1 - u.through * (1 - a.w)) : 1;
         if (!colour) fill = float3(max(fill.r, 0.0), max(a.y, k * under.y), 1 - (1 - a.z) * (1 - under.z));
         o.fills = float4(fill, covers);
         o.picture.x = art + (1 - art) * (cover > 0 ? s.picture.x : 0);
@@ -354,8 +417,154 @@ extension MeasuredStack {
             b.rgb += livelier((1 - art) * under, b.rgb, a.rgb, dark);
         }
         if (u.glass) o.lights = b + k * s.lights;
-        if (colour) o.picture.yzw = 1 - (1 - takes) * (1 - s.picture.yzw); else o.picture.w = 1 - (1 - m.x) * (1 - s.picture.w);
+        if (!colour) o.picture.w = 1 - (1 - m.x) * (1 - s.picture.w);
+        else if (u.cast == ALONE_OVER) { o.picture.yzw = (1 - m.x) * s.picture.yzw + h.over; o.edge.w = 1 - (1 - m.x) * (1 - s.edge.w); }
+        else o.picture.yzw = 1 - (1 - h.takes) * (1 - s.picture.yzw);
         return o;
+    }
+
+    // ---- A glass, and its group's glass behind it
+
+    // Where a pixel of the view lies on a plane, and how far the next ones are from there; false: behind the camera.
+    static bool spot(constant Plane& u, float2 at, thread float2& uv, thread float2& dx, thread float2& dy) {
+        float3 q = u.from[0].xyz * at.x + u.from[1].xyz * at.y + u.from[2].xyz; if (q.z <= 1e-9) return false;
+        uv = q.xy / q.z; dx = (u.from[0].xy - uv * u.from[0].z) / q.z; dy = (u.from[1].xy - uv * u.from[1].z) / q.z; return true;
+    }
+    static S mixed(S a, S b, float t) {
+        S o; o.picture = mix(a.picture, b.picture, t); o.fills = mix(a.fills, b.fills, t); o.lights = mix(a.lights, b.lights, t); o.seen = mix(a.seen, b.seen, t); o.edge = mix(a.edge, b.edge, t); return o;
+    }
+    // Only a group's fills and the light on them.
+    static S filled(S a, S b, float t) {
+        S o = a; o.picture.x = mix(a.picture.x, b.picture.x, t); o.fills = mix(a.fills, b.fills, t); o.lights = mix(a.lights, b.lights, t); o.edge.yz = mix(a.edge.yz, b.edge.yz, t); return o;
+    }
+    struct Group { constant Lower* l; Tex shape, rim; float plate, wide; };   // `wide`: how many pixels of the view one step is
+    static bool reads(constant Lower& l, Group g, float2 at, thread Here& h, thread float2& uv) {
+        float2 dx, dy; if (!spot(l.u, at, uv, dx, dy)) return false;
+        return reads<true>(l.u, l.fills, l.lights, l.marks, l.artwork, l.tint, g.shape, g.rim, uv, dx * g.wide, dy * g.wide, h);
+    }
+    // The group's first n layers as a glass that blurs shows them: the glass there next to it is in the blurred pictures, the layers
+    // before and after that lie where they are.
+    static S around(Group g, int n, float2 at, float4 fills, float4 lights) {
+        int end = n; while (end > 0 && !g.l[end - 1].u.glass) end--;
+        int start = end; while (start > 0 && g.l[start - 1].u.glass) start--;
+        S s; s.picture = 0; s.fills = 0; s.lights = 0; s.seen = 0; s.edge = 0; Here h; float2 uv;
+        for (int k = 0; k < start; k++) if (reads(g.l[k], g, at, h, uv)) s = onto(s, g.l[k].u, h, g.plate);
+        float3 under = s.fills.rgb; float left = 1 - fills.w;
+        s.fills = fills + left * s.fills; s.lights = lights + left * s.lights; s.picture.x = max(s.picture.x, fills.w); s.edge.yz *= left;
+        if (!colour) s.fills.yz = float2(max(fills.y, left * under.y), 1 - (1 - fills.z) * (1 - under.z));
+        for (int k = end; k < n; k++) if (reads(g.l[k], g, at, h, uv)) s = onto(s, g.l[k].u, h, g.plate);
+        return s;
+    }
+    static bool within(float2 uv, constant Plane& u) { float2 at = (uv - u.box.xy) / u.box.zw; return all(at > -0.01) && all(at < 1.01) && all(uv >= 0) && all(uv <= 1); }
+    static bool bendsAt(constant Lower& l, float2 at, thread float2& uv, thread float4& way) {
+        float2 dx, dy; if ((l.u.look & (BENDS | BLURS)) != BENDS || !spot(l.u, at, uv, dx, dy) || !within(uv, l.u)) return false;
+        way = l.map.sample(flat, uv, level(0)); return way.w > 0.5;
+    }
+    // What a glass has behind it, its group's first n layers too: other glass is seen at `at`, the picture below the group `on` from
+    // there, and both where the glass in between bends them to. (Plain layers don't bend, as in the flat icon: with `every` they are
+    // there, at `still`, else only the glass next to it is.) here: the picture where there is none, inside: how much there is.
+    static S behind(Group g, int n, bool every, float2 still, float2 at, float2 on, Tex below, constant Plane& u, float4 here, float inside, float through) {
+        const int most = 32; float2 way[most];
+        for (int k = n - 1; k >= 0; k--) {
+            way[min(n - 1 - k, most - 1)] = at; float2 uv; float4 w; if (!bendsAt(g.l[k], at, uv, w)) continue;
+            float is = g.l[k].marks.sample(flat, (uv - g.l[k].u.box.xy) / g.l[k].u.box.zw, level(0)).w; if (is < 0.002) continue;
+            at += through * is * (seenAt(saturate(uv + w.xy), g.l[k].u) * u.view.xy - at);
+        }
+        float4 c = mix(here, seenBelow((at + on) * u.view.zw, u, below, g.shape), inside);
+        S s; s.picture = 0; s.fills = 0; s.lights = 0; s.seen = float4(c.rgb, 0); s.edge = float4(colour ? c.w : 0, 0, 0, 0);
+        for (int k = 0; k < n; k++) {
+            constant Lower& l = g.l[k]; Here h; float2 uv;
+            if (!l.u.glass && !every) { if (k + 1 < n && g.l[k + 1].u.glass) { s.fills = 0; s.lights = 0; s.edge.yz = 0; s.picture.x = 0; } continue; }
+            if (!reads(l, g, l.u.glass ? way[min(n - 1 - k, most - 1)] : still, h, uv)) continue;
+            if (l.u.glass && l.u.look & BLURS && !is_null_texture(l.soft) && h.m.w > 0.002) {
+                float4 f = l.soft.sample(flat, uv, level(0));
+                if (f.w > 1e-4) {
+                    float by = h.m.w * through; s.seen.rgb = mix(s.seen.rgb, f.rgb / f.w, by);
+                    if (!is_null_texture(l.softFills)) s = filled(s, around(g, k, way[min(n - 1 - k, most - 1)], l.softFills.sample(flat, uv, level(0)) / f.w, l.softLights.sample(flat, uv, level(0)) / f.w), by);
+                }
+            }
+            s = onto(s, l.u, h, g.plate);
+        }
+        return s;
+    }
+
+    // The same for a glass that blurs it, in its own plane: the picture below, the fills of the group's glass and the light on that.
+    kernel void gatherGroup(uint2 at0 [[thread_position_in_grid]], constant Plane& u [[buffer(0)]], constant Lower* lower [[buffer(1)]], constant float& plate [[buffer(2)]], constant uint2& from [[buffer(5)]],
+        Tex below [[texture(0)]], Tex map [[texture(1)]], Tex shape [[texture(2)]], Tex rim [[texture(3)]], Out seen [[texture(4)]], Out fills [[texture(5)]], Out lights [[texture(6)]]) {
+        uint2 p = at0 + from; float2 size = float2(seen.get_width(), seen.get_height()), mid = (float2(p) + 0.5) / size, at = seenAt(mid, u) * u.view.xy;
+        float wide = max(length(seenAt(mid + float2(0.5 / size.x, 0), u) * u.view.xy - at), length(seenAt(mid + float2(0, 0.5 / size.y), u) * u.view.xy - at));
+        Group g = { lower, shape, rim, plate, max(wide, 1.0) }; float4 s = 0, f = 0, l = 0;
+        for (int i = 0; i < 4; i++) {
+            float2 uv = (float2(p) + (float2(i & 1, i >> 1) + 0.5) / 2) / size, to = uv; float m = 1;
+            if (u.look & BENDS) { float4 b = map.sample(flat, uv); m = b.z; to += b.xy; }
+            if (m <= 0) continue;
+            float4 here = seenBelow(seenAt(uv, u), u, below, shape);
+            S b = behind(g, u.lower, false, 0, seenAt(saturate(to), u) * u.view.xy, 0, below, u, here, all(to >= 0) && all(to <= 1) ? 1 : 0, u.through);
+            s += float4(b.seen.rgb, 1) * m; f += b.fills * m; l += b.lights * m;
+        }
+        seen.write(s / 4, p); fills.write(f / 4, p); lights.write(l / 4, p);
+    }
+
+    // What is left of the light on the icon's edge where a glass shows another place, `moved` being the light there.
+    static float2 left(float2 rim, float2 moved) { float2 d = rim - moved; return select(clamp(d, rim, float2(0)), clamp(d, float2(0), rim), rim > 0); }
+
+    fragment S addLayer(V v [[stage_in]], S s, constant Plane& u [[buffer(0)]], constant Lower* lower [[buffer(1), function_constant(grouped)]], constant float4& plate [[buffer(2)]],
+        Tex fills [[texture(0)]], Tex lights [[texture(1)]], Tex marks [[texture(2)]], Tex shape [[texture(3)]],
+        Tex below [[texture(4)]], Tex map [[texture(5)]], Tex blurred [[texture(6)]], Tex artwork [[texture(7)]], Tex red [[texture(8)]], Tex blue [[texture(9)]], Tex tint [[texture(10)]],
+        Tex rim [[texture(11)]], In stage [[texture(12)]], Tex softFills [[texture(13)]], Tex softLights [[texture(14)]]) {
+        Here h; float2 dx = dfdx(v.uv), dy = dfdy(v.uv);
+        if (!reads<false>(u, fills, lights, marks, artwork, tint, shape, rim, v.uv, dx, dy, h)) return s;
+        // (How light the plate is there: it goes by what is behind it.)
+        float light = plate.w > 0 ? -1 : 0;
+        if (!colour && u.rims > 0 && plate.w == 0) light = mix(plate.x, plate.y, is_null_texture(stage) ? plate.z : greyOf(stage.read(uint2(v.p.xy)).rgb));
+
+        // What the glass shows of the groups below, the front one what it shows alone; with `grouped` of its own group too.
+        float glass = u.look & (BENDS | BLURS) ? h.m.w : 0;
+        if (glass > 0.002) {
+            float4 now = below.sample(flat, v.p.xy * u.view.zw); float3 here = now.rgb, shown = here;
+            float2 still = h.rim; bool lit = (colour || light < 0) && any(still != 0);
+            if (u.look & BLURS) {
+                float4 f = blurred.sample(flat, v.uv);
+                if (f.w > 1e-4) {
+                    shown = f.rgb / f.w;
+                    if (grouped) {
+                        Group g = { lower, shape, rim, light, 1 };
+                        s = filled(s, around(g, u.lower, v.p.xy, softFills.sample(flat, v.uv) / f.w, softLights.sample(flat, v.uv) / f.w), glass * u.through);
+                    }
+                }
+                if (lit) still = left(still, rim.sample(deep, v.uv, level(log2(max(2 * rim.get_width() * u.blur, 1.0)))).xy * u.rims);
+            } else if (grouped && h.a.w < 0.999) {
+                // Rays through this glass and those behind it: one where nothing bends, else four, or eight where those tell too little.
+                Group g = { lower, shape, rim, light, 1 }; float2 moved = 0;
+                float2 px = 1 / float2(map.get_width(), map.get_height()); bool once = true;
+                for (int i = 0; i < 5 && once; i++) once = all(abs(map.sample(flat, v.uv + float2((i == 1) - (i == 2), (i == 3) - (i == 4)) * px, level(0)).xy) < 2e-4);
+                for (int k = 0; k < u.lower && once; k++) { float2 uv; float4 w; once = !bendsAt(lower[k], v.p.xy, uv, w) || all(abs(w.xy) < 2e-4); }
+                const int2 rays[8] = { int2(2, 0), int2(6, 2), int2(0, 4), int2(4, 6), int2(5, 1), int2(1, 3), int2(7, 5), int2(3, 7) }; S sum;
+                for (int c = 0; c < (colour && u.look & SPLITS ? 3 : 1); c++) {   // (green, red, blue)
+                    float3 low = 1e3, high = -1e3; S mean = s; float2 there = 0;
+                    for (int j = 0, n = once ? 1 : 4; j < n; j++) {
+                        float2 by = n == 1 ? float2(0) : (float2(rays[j]) + 0.5) / 8 - 0.5, uv = v.uv + dx * by.x + dy * by.y;
+                        float2 to = uv + (c == 0 ? map : c == 1 ? red : blue).sample(flat, uv, level(0)).xy, far = seenAt(saturate(to), u) * u.view.xy - v.p.xy;
+                        // (Its group's layers come to be bent as they come apart.)
+                        S b = behind(g, u.lower, true, v.p.xy, v.p.xy + far * u.through, far * (1 - u.through), below, u, now, all(to >= 0) && all(to <= 1) ? 1 : 0, u.through);
+                        mean = mixed(mean, b, 1.0 / (j + 1)); there = mix(there, rim.sample(deep, to, level(0)).xy * u.rims, 1.0 / (j + 1));
+                        float3 sees = b.fills.rgb + (1 - b.fills.w) * b.seen.rgb + b.lights.rgb; low = min(low, sees); high = max(high, sees);
+                        if (n == 4 && j == 3 && any(high - low > 0.1)) n = 8;
+                    }
+                    if (c == 0) { sum = mean; moved = there; continue; }
+                    int one = c == 1 ? 0 : 2; sum.fills[one] = mean.fills[one]; sum.lights[one] = mean.lights[one]; sum.seen[one] = mean.seen[one];
+                }
+                s = mixed(s, sum, glass); shown = sum.seen.rgb; if (lit) still = left(still, moved);
+            } else {
+                shown = bent(v.uv, dx, dy, u, below, map, shape);
+                if (u.look & SPLITS) { shown.r = bent(v.uv, dx, dy, u, below, red, shape).r; shown.b = bent(v.uv, dx, dy, u, below, blue, shape).b; }
+                if (lit) still = left(still, rim.sample(deep, v.uv + map.sample(flat, v.uv).xy, level(0)).xy * u.rims);
+            }
+            // (A lens shows another place there, away from the light on the edge, and a blur spreads that.)
+            if (lit) { if (colour) shown = rimmed(shown, still); else shown.r = max(shown.r + still.x, 0.0); }
+            s.seen.rgb = mix(s.seen.rgb, shown, glass);
+        }
+        return onto(s, u, h, light);
     }
 
     // The group onto the picture. group: what white reads as, the blend mode, its opacity.
@@ -363,7 +572,7 @@ extension MeasuredStack {
     // much of it that leaves) lets what is below through.
     fragment S endGroup(V v [[stage_in]], S s, constant float4& group [[buffer(0)]]) {
         float veil = group.x, cover = s.fills.w, light = min(s.lights.w, 1.0), shadow = s.picture.w; int mode = int(group.y);
-        float3 fill = veil * s.fills.rgb, below = s.seen.rgb * (1 - (colour ? s.picture.yzw : float3(shadow)));
+        float3 fill = veil * s.fills.rgb, below = !colour ? s.seen.rgb * (1 - shadow) : s.edge.w > 0 ? s.seen.rgb * (1 - s.edge.w) + s.picture.yzw : s.seen.rgb * (1 - s.picture.yzw);
         float leaves = min(cover / max(s.picture.x * group.z, 0.001), 1.0);
         float3 white = mode == 0 || cover < 0.001 ? fill + (1 - cover) * below
                      : mode == 6 ? below + clamp(fill, 0.0, leaves * max(1 - below, 0.0))
@@ -401,17 +610,20 @@ extension MeasuredStack {
         return encoded(toRGB * linear(clamp(encoded(toP3 * linear(c)), 0.0, 1.083)));
     }
 
-    fragment S addRest(V v [[stage_in]], S s, constant float& strength [[buffer(0)]], Tex rest [[texture(0)]]) {
-        S o = s; o.picture.rgb = drawn(s.picture.rgb) + rest.sample(flat, v.uv).rgb * strength * onCanvas(v.uv); return o;
+    // (At the edge itself only when the stack is all but flat: apart, every plane has its own.)
+    fragment S addRest(V v [[stage_in]], S s, constant float& strength [[buffer(0)]], constant float4& stage [[buffer(1)]], Tex rest [[texture(0)]], In behind [[texture(1)]]) {
+        float4 r = rest.sample(flat, v.uv); float3 b = is_null_texture(behind) ? stage.rgb : behind.read(uint2(v.p.xy)).rgb;
+        float k = mix(strength, strength * strength * strength, saturate(abs(r.w) * 16));
+        S o = s; o.picture.rgb = drawn(s.picture.rgb) + (r.rgb + r.w * b) * k * onCanvas(v.uv); return o;
     }
 
     // Clear and Tinted: the bottom plane, the glass plate, drawn over what the camera sees behind it. In Tinted Dark less
     // the light the picture has of it, so that the light blended back on gives the plate.
-    fragment S addPlate(V v [[stage_in]], S s, constant float4& w [[buffer(0)]], constant float4& tint [[buffer(1)]],
-        Tex plate [[texture(0)]], Tex light [[texture(1)]], Tex shape [[texture(3)]]) {
+    fragment S addPlate(V v [[stage_in]], S s, constant float4& w [[buffer(0)]], constant float4& tint [[buffer(1)]], constant float& rims [[buffer(2)]],
+        Tex plate [[texture(0)]], Tex light [[texture(1)]], Tex shape [[texture(3)]], Tex rim [[texture(11)]]) {
         S o = s; float4 c = plate.sample(deep, v.uv);
         if (!is_null_texture(light)) {
-            float3 l = clamp(dot(light.sample(flat, v.uv).rgb, w.rgb) * inside(v.uv, shape) * tint.rgb, 0.0, 0.95);   // (as `addBase` drew it)
+            float3 l = clamp(lightOf(light, rim, v.uv, w, rims) * inside(v.uv, shape) * tint.rgb, 0.0, 0.95);   // (as `addBase` drew it)
             c.rgb = c.a - (c.a - c.rgb) / (1 - l);
         }
         o.fills = c * onCanvas(v.uv); return o;

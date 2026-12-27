@@ -130,6 +130,10 @@ final class ExplodedRenderer {
         /// Default and Dark: measure what the canvas shows more than the flat stack (`MeasuredStack.rest`) if this document
         /// has it not yet, and how much of it to show (1 flat as the canvas, 0 once the stack is open).
         var measuresRest = false, rest = 0.0
+        /// How far the stack is open: 0 flat, with nothing the canvas doesn't have, … 1. The glass comes to show what is
+        /// beside the icon over all of that, the rest (`rims`, `through`) as soon as the canvas's picture has gone (`open`).
+        var amount = 1.0
+        var open: Double { min(max(amount / 0.3, 0), 1) }
         /// The stack this one takes the place of, while its planes leave and then its picture fades to this one's (`fade`,
         /// 0 its picture … 1 this one's). Its projection is in the display's pixels.
         var before: (document: SceneDocument, projection: ExplodeProjection)?
@@ -137,6 +141,8 @@ final class ExplodedRenderer {
         var requestedAt = CFAbsoluteTimeGetCurrent()
         var every = ExplodedRenderer.showsEveryLayer   // the layers it has planes of (`planes`)
         var halvesLight = ExplodedRenderer.halvesTurningLight   // `moving`, under another light
+        var rims = ExplodedRenderer.lightsEveryEdge             // every layer has its share of the light on the icon's edge,
+        var through = ExplodedRenderer.showsGlassThroughGlass   // glass shows its group's glass behind it (both: `open`)
     }
 
     /// One plane: the background or a layer.
@@ -206,6 +212,16 @@ final class ExplodedRenderer {
 
     /// Settings ▸ General: highlights at half the resolution while the light turns (`Store.explodesHalfLight`).
     nonisolated(unsafe) static var halvesTurningLight = UserDefaults.standard.bool(forKey: "explodeHalfLight")
+
+    /// A setting that is on until it is turned off.
+    private static func isOn(_ key: String) -> Bool { UserDefaults.standard.object(forKey: key) == nil || UserDefaults.standard.bool(forKey: key) }
+
+    /// Settings ▸ General: every layer that reaches the icon's edge has the light there, not only the background
+    /// (`Store.explodesEdgeLight`).
+    nonisolated(unsafe) static var lightsEveryEdge = isOn("explodeEdgeLight")
+
+    /// Settings ▸ General: glass shows other glass of its group behind it (`Store.explodesGlassThrough`).
+    nonisolated(unsafe) static var showsGlassThroughGlass = isOn("explodeGlassThrough")
 
     /// A scene's System Glass group (SystemGlass.swift): one glass of all its shapes, the system's, drawn off screen over
     /// what is behind it from the camera for every view (`systemGlass(_:over:scale:)`). Its plane is the whole group (its
@@ -294,7 +310,7 @@ final class ExplodedRenderer {
     // Render queue only.
     private let stack = MeasuredStack()
     /// Stacks as last measured, the newest first: a layer shown again, or an appearance gone back to, is there at once.
-    private var measured: [(key: SceneDocument, every: Bool, scale: Double, stack: MeasuredStack.Prepared, triedRest: Bool)] = []
+    private var measured: [(key: SceneDocument, every: Bool, rims: Bool, scale: Double, stack: MeasuredStack.Prepared, triedRest: Bool)] = []
     /// What those besides the newest may hold on the GPU, and for how long after the last change (seconds).
     private static let keptBytes = 300 << 20, keptFor = 20.0
     private var changesMade = 0
@@ -396,7 +412,7 @@ final class ExplodedRenderer {
             frame.totalMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000
             return frame
         }
-        let old = r.before.flatMap { b in measured.first { $0.key == b.document && $0.every == r.every }.map { (parts: $0.stack, document: b.document, projection: b.projection) } }
+        let old = r.before.flatMap { b in measured.first { $0.key == b.document && $0.every == r.every && $0.rims == r.rims }.map { (parts: $0.stack, document: b.document, projection: b.projection) } }
         var waits: [Appearance: () -> Void] = [:]
         if let old, r.fade < 1, old.document.appearance.isMono { waits[old.document.appearance] = startPlate(r, old.document, size: size) }
         if mono, waits[d.appearance] == nil { waits[d.appearance] = startPlate(r, d, size: size) }
@@ -405,7 +421,7 @@ final class ExplodedRenderer {
         let display = r.display ?? (r.projection, r.viewport)
         func draw(_ parts: MeasuredStack.Prepared, _ d: SceneDocument, _ p: ExplodeProjection, rest: Double = 0, whole: Bool = false) -> IOSurface? {
             let mono = d.appearance.isMono
-            let made = stack.compose(parts, p, size: display.size, over: stage(r, mono: mono, size: display.size), rest: rest, whole: whole,
+            let made = stack.compose(parts, p, size: display.size, over: stage(r, mono: mono, size: display.size), rest: rest, whole: whole, rims: r.rims ? r.open : 0, through: r.through ? r.open : 0, beside: min(max(r.amount, 0), 1),
                                      plateOf: mono ? d.appearance : nil, plateDone: waits[d.appearance])
             if made != nil, let drawing = stack.drawing { frame.drawings.append(drawing) }
             return made
@@ -440,7 +456,7 @@ final class ExplodedRenderer {
     /// highlights are measured quickly, and in full once it rests.
     private func parts(_ r: Request, slots: [Slot], size: CGSize, frame: inout Frame) -> MeasuredStack.Prepared {
         let d = r.document, stack = stack!
-        if let i = measured.firstIndex(where: { $0.key == d && $0.every == r.every && $0.scale == r.scale && (r.moving || $0.stack.exact) }) {
+        if let i = measured.firstIndex(where: { $0.key == d && $0.every == r.every && $0.rims == r.rims && $0.scale == r.scale && (r.moving || $0.stack.exact) }) {
             if i > 0 {
                 measured.insert(measured.remove(at: i), at: 0)
                 forgetLater()
@@ -456,7 +472,7 @@ final class ExplodedRenderer {
             }
             stack.halvesLight = r.halvesLight
             let made = stack.prepare(d, slots: slots, scale: r.scale, white: veil(1, size), black: veil(0, size), shape: shape?.surface,
-                                     known: measured.map(\.stack), quick: r.moving)
+                                     known: measured.map(\.stack), quick: r.moving, rims: r.rims)
             // It takes the place of the one with the same planes (an edit, another light), and of those at another scale. The
             // others stay as long as there is room.
             let ids = made.layers.map(\.id)
@@ -464,7 +480,7 @@ final class ExplodedRenderer {
                 $0.key != r.before?.document && (!$0.stack.exact || $0.scale != r.scale
                     || $0.key.appearance == d.appearance && $0.key.platform == d.platform && $0.stack.layers.map(\.id) == ids)
             }
-            measured.insert((d, r.every, r.scale, made, false), at: 0)
+            measured.insert((d, r.every, r.rims, r.scale, made, false), at: 0)
             var counted = Set<ObjectIdentifier>(), bytes = 0
             _ = made.size(&counted)
             measured = measured.enumerated().filter { i, m in
@@ -933,6 +949,7 @@ final class ExplodedNSView: NSView {
     private var motion: ExplodeMotion?                 // where the planes are; the stack drawn may still be the one before
     private var shownDocument: SceneDocument?
     private var shownEvery = ExplodedRenderer.showsEveryLayer
+    private var shownLight = (ExplodedRenderer.lightsEveryEdge, ExplodedRenderer.showsGlassThroughGlass)
     private var hovered: UUID?
     private var refine: DispatchWorkItem?
     private var link: CADisplayLink?
@@ -1089,7 +1106,9 @@ final class ExplodedNSView: NSView {
         let stage = stage, recoloured = host.backgroundColor != stage
         layer?.backgroundColor = stage
         host.backgroundColor = stage
-        if updateBackdrop() || recoloured { requestRender(interactive: false) }   // glass shows it
+        let light = (ExplodedRenderer.lightsEveryEdge, ExplodedRenderer.showsGlassThroughGlass), relit = light != shownLight   // (the settings)
+        shownLight = light
+        if updateBackdrop() || recoloured || relit { requestRender(interactive: false) }   // glass shows it
         updateOutlines()
     }
 
@@ -1303,6 +1322,7 @@ final class ExplodedNSView: NSView {
                                 moving: interactive, view: (order, all), iconBackdrop: store.engine.iconBackdrop,
                                 display: (p.scaled(backing), CGSize(width: (bounds.width * backing).rounded(), height: (bounds.height * backing).rounded())),
                                 measuresRest: (camera?.amount ?? 1) < 1 || !interactive, rest: max(0, 1 - (camera?.amount ?? 1) / 0.3),
+                                amount: camera?.amount ?? 1,
                                 before: motion.before.flatMap { b in projection(b.slots.map(\.id)).map { (b.document, $0.scaled(backing)) } }, fade: motion.shownFade))
         refine?.cancel()
         refine = nil

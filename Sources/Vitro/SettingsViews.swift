@@ -80,6 +80,14 @@ struct GeneralSettingsView: View {
                     Text("Show layers with opacity 0")
                     Text("Layers that only some appearances show then stay in place instead of sliding in and out.")
                 }
+                Toggle(isOn: Binding(get: { store.explodesEdgeLight }, set: { store.setExplodesEdgeLight($0) })) {
+                    Text("Show edge highlights on every layer")
+                    Text("When off, only the background has them, and artwork can cover them.")
+                }
+                Toggle(isOn: Binding(get: { store.explodesGlassThrough }, set: { store.setExplodesGlassThrough($0) })) {
+                    Text("Show glass through glass")
+                    Text("When off, glass hides other glass behind it in the same group.")
+                }
                 Toggle(isOn: Binding(get: { store.explodesHalfLight }, set: { store.setExplodesHalfLight($0) })) {
                     Text("Reduce resolution while turning the light")
                     Text("Highlights move more smoothly in icons with many layers, but look rough until the light stops.")

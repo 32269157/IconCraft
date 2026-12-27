@@ -13,7 +13,8 @@ import Metal
 ///   Dark they make the colours under them more vivid, those seen through the glass too.
 /// - Default and Dark: the dark band around a glass lies over what is below it, more vivid there too. Bands of several
 ///   groups don't add up: the darkest counts.
-/// - Its glass shows the picture of the groups below bent, blurred, or bent and then blurred; never its own group's.
+/// - Its glass shows the picture of the groups below bent, blurred, or bent and then blurred; never its own group's. Where
+///   two of them overlap only the front one does.
 /// - Shadows darken the groups below, before the blend: in a layer's colour they are multiplied onto them, or lie over them
 ///   if the icon's background is dark. Under a group with a blend mode they show inside its glass too (`Cast`).
 /// - Default and Dark: the picture starts with what is behind the icon and the icon's background, in colour. How much a
@@ -22,6 +23,13 @@ import Metal
 ///   Dark the grey times one colour), blended onto what is behind it, the glass plate and the stage, as a whole. In Tinted
 ///   Dark the plate's own light is part of it, under every layer (drawn with the plate, it shone through the layers that
 ///   cover it: up to 0.02 lighter at the top).
+///
+/// Two things of its own, both only as far as the layers are apart (`compose`'s `rims` and `through`): laid flat they would
+/// change the icon.
+/// - The light on the icon's edge lies over the whole flat icon. Here every layer has its share of it, as far as its fill
+///   reaches there; on the bottom plane alone, a picture that fills the icon hid it.
+/// - A glass shows its group's glass behind it too, bent or blurred with the picture below, as if that were another group's;
+///   its group's other layers stay as they are.
 ///
 /// A System Glass group of a scene can't be measured: the system draws it for every view over the picture so far.
 ///
@@ -84,6 +92,7 @@ final class MeasuredStack {
         var canvas: CGSize, scale: Double
         var shape: MTLTexture?                 // the icon's, which cuts every plane
         var base: MTLTexture?                  // the bottom plane: the background (in Tinted Dark the plate's light)
+        var rim: Rim?                          // the light on the icon's edge (nil: not measured)
         var rest: MTLTexture?                  // what the canvas shows more than the stack laid flat (`measureRest`)
         var reading: Reading
         var exact: Bool                        // the highlights in full (see `prepare`'s `quick`)
@@ -93,7 +102,7 @@ final class MeasuredStack {
         /// What its layers hold on the GPU, but `counted`, bytes.
         func size(_ counted: inout Set<ObjectIdentifier>) -> Int {
             var sum = 0
-            for t in layers.flatMap({ $0.parts + $0.maps + [$0.castColour].compactMap { $0 } }) + [base, rest].compactMap({ $0 }) where counted.insert(ObjectIdentifier(t)).inserted { sum += t.allocatedSize }
+            for t in layers.flatMap({ $0.parts + $0.maps + [$0.castColour].compactMap { $0 } }) + [base, rest, rim?.picture].compactMap({ $0 }) where counted.insert(ObjectIdentifier(t)).inserted { sum += t.allocatedSize }
             return sum
         }
 
@@ -102,6 +111,12 @@ final class MeasuredStack {
             let theirs = Dictionary(uniqueKeysWithValues: other.layers.map { ($0.id, $0) })
             return reading == other.reading && base === other.base && layers.allSatisfy { l in theirs[l.id].map { l.looksLike($0) } ?? true }
         }
+    }
+
+    /// The light on the icon's edge alone (`measureRim`), and how light the glass plate in the middle is over black and over white.
+    struct Rim {
+        var picture: MTLTexture
+        var plate = SIMD2<Float>(0, 0)
     }
 
     /// What is behind the stack: a colour, and a picture of the view's size over it. For Clear and Tinted in `space`, the
@@ -150,13 +165,14 @@ final class MeasuredStack {
     static func warm() { DispatchQueue.global(qos: .utility).async { _ = shared } }
 
     private struct Pipelines {
-        let stage, base, begin, layer, system, end, rest, plate, finish: MTLRenderPipelineState
-        let parts, light, edges, box, bend, grow, change, difference, gather, blur: MTLComputePipelineState
+        let stage, base, begin, layer, through, system, end, rest, plate, finish: MTLRenderPipelineState
+        let parts, light, edges, box, bend, grow, change, difference, rim, gather, gatherGroup, blur: MTLComputePipelineState
 
         init(_ library: MTLLibrary, colour: Bool) throws {
             let kind = MTLFunctionConstantValues()
-            var colour = colour
+            var colour = colour, grouped = false
             kind.setConstantValue(&colour, type: .bool, index: 0)
+            kind.setConstantValue(&grouped, type: .bool, index: 1)
             func draw(_ vertex: String, _ fragment: String) throws -> MTLRenderPipelineState {
                 let d = MTLRenderPipelineDescriptor()
                 d.vertexFunction = try library.makeFunction(name: vertex, constantValues: kind)
@@ -184,8 +200,13 @@ final class MeasuredStack {
             grow = try compute("growBend")
             change = try compute("measureChange")
             difference = try compute("measureRest")
+            rim = try compute("measureRim")
             gather = try compute("gatherBelow")
+            gatherGroup = try compute("gatherGroup")
             blur = try compute("blurBelow")
+            grouped = true
+            kind.setConstantValue(&grouped, type: .bool, index: 1)
+            through = try draw("planeView", "addLayer")
         }
     }
     private func pipelines(_ r: Reading) -> Pipelines { r.colour ? pipelines.colour : pipelines.grey }
@@ -206,6 +227,10 @@ final class MeasuredStack {
     private let plainEngine = RenderEngine()                                    // the icon with nothing on it
     private var reading: (key: SceneDocument, reading: Reading)?
     private var base: (key: SceneDocument, scale: Double, picture: MTLTexture?)?
+    private let rimEngine = RenderEngine()
+    private var rim: (key: SceneDocument, scale: Double, rim: Rim)?
+    private var line: (key: SceneDocument, scale: Double, picture: MTLTexture)? // the thin part of it, which stays when the light turns
+    private var plateLight: (key: SceneDocument, light: SIMD2<Float>)?
     private var under: [UUID: IOSurface] = [:]                                  // what each System Glass group has behind it
     private var targets: [MTLTexture] = []                                      // the view's (`compose`)
     /// Clear's and Tinted's glass plate: as handed over (`setPlate`), and with its smaller versions.
@@ -220,6 +245,8 @@ final class MeasuredStack {
     func release() {
         maps = [:]
         base = nil
+        rim = nil
+        line = nil
         under = [:]
         targets = []
         keepPlates([])
@@ -245,9 +272,9 @@ final class MeasuredStack {
     /// Every layer's parts. `white`, `black`: pictures of the planes' size (`ExplodedRenderer.veil`); `shape`: the icon's.
     /// A layer as it was in one of `known` (the newest first) is taken over, one under another light only has its highlight
     /// and edges measured again. `quick`: while the light turns, that takes one render instead of three (`Pair`), a small
-    /// one with `halvesLight`.
+    /// one with `halvesLight`. `rims`: the light on the icon's edge too.
     func prepare(_ d: SceneDocument, slots: [ExplodedRenderer.Slot], scale: Double, white: CGImage, black: CGImage,
-                 shape: IOSurface?, known: [Prepared] = [], quick: Bool = false) -> Prepared {
+                 shape: IOSurface?, known: [Prepared] = [], quick: Bool = false, rims: Bool = false) -> Prepared {
         let start = CFAbsoluteTimeGetCurrent()
         let list = slots.enumerated().filter { $0.element.group >= 0 }
         for (_, s) in list where engines[s.id] == nil { engines[s.id] = (RenderEngine(), RenderEngine()) }
@@ -258,7 +285,7 @@ final class MeasuredStack {
         let onBlack = reading.colour || d.appearance == .tintedDark   // (keeps the plate's light out of the picture)
         let ruled = RenderEngine.appearanceRules(d)   // (Dark may colour layers from the icon's fill, which a plane is without)
         let before = Dictionary(uniqueKeysWithValues: list.map { s in (s.element.id, known.compactMap { $0.kept[s.element.id] }) })
-        nonisolated(unsafe) var bottom: MTLTexture?
+        nonisolated(unsafe) var bottom: MTLTexture?, edge: Rim?
         var made = [(kept: Kept, renders: Int)?](repeating: nil, count: list.count)
         // System Glass first, on this thread: it waits for the main one, which may be this one (headless), waiting for the lanes.
         for (i, (slot, s)) in list.enumerated() where ExplodedRenderer.isSystemGlass(d, s.group) {
@@ -266,20 +293,21 @@ final class MeasuredStack {
         }
         made.withUnsafeMutableBufferPointer { out in
             nonisolated(unsafe) let out = out
-            // The bottom plane and the layers, a lane's one after another, in a pool each (what the renders leave autoreleased piles up otherwise).
+            // The light on the edge, the bottom plane and the layers, a lane's one after another, in a pool each (what the renders leave autoreleased piles up otherwise).
             let next = NSLock()
-            nonisolated(unsafe) var k = -1   // (-1: the bottom plane)
+            nonisolated(unsafe) var k = rims && d.icon != nil ? -2 : -1   // (-2: the light on the edge, -1: the bottom plane)
             let few = list.allSatisfy { before[$0.element.id]?.contains { $0.scale == scale && $0.one.appearance == d.appearance } ?? false }
             let lanes = few ? .max : Self.lanes(at: scale)   // (few: only what changed is measured, the light or a layer)
-            DispatchQueue.concurrentPerform(iterations: min(lanes, list.count + 1)) { _ in
+            DispatchQueue.concurrentPerform(iterations: min(lanes, list.count + 2)) { _ in
                 while true {
                     next.lock(); let i = k; k += 1; next.unlock()
                     guard i < list.count else { return }
                     autoreleasepool {
+                        if i == -2 { edge = self.rim(of: d, scale: quick && self.halvesLight ? scale / 2 : scale); return }
                         if i < 0 { bottom = self.base(of: d, scale: scale); return }
                         let (slot, s) = list[i]
                         if ExplodedRenderer.isSystemGlass(d, s.group) { return }
-                        out[i] = self.measure(ruled, s, slot: slot, lowest: !reading.colour && s.group == list[0].element.group, scale: scale, reading: reading,
+                        out[i] = self.measure(ruled, s, slot: slot, lowest: !reading.colour && s.group == list[0].element.group && list.filter { $0.element.group == s.group && d.groups[s.group].layers[$0.element.layer].glass }.count < 2, scale: scale, reading: reading,
                                               white: white, black: black, onBlack: onBlack, before: before[s.id] ?? [], quick: quick)
                     }
                 }
@@ -287,7 +315,7 @@ final class MeasuredStack {
         }
         maps = maps.filter { id, _ in list.contains { $0.element.id == id } }
         return Prepared(layers: made.compactMap { $0?.kept.layer }, canvas: d.previewCanvas, scale: scale, shape: shape.flatMap { texture($0) },
-                        base: bottom, reading: reading,
+                        base: bottom, rim: edge, reading: reading,
                         exact: made.allSatisfy { $0?.kept.exact ?? true }, renders: made.reduce(0) { $0 + ($1?.renders ?? 0) },
                         ms: (CFAbsoluteTimeGetCurrent() - start) * 1000, kept: Dictionary(uniqueKeysWithValues: made.compactMap { $0.map { ($0.kept.layer.id, $0.kept) } }))
     }
@@ -380,7 +408,7 @@ final class MeasuredStack {
         }
     }
 
-    /// `lowest`: of the lowest group, whose glass has nothing to show (Clear and Tinted).
+    /// `lowest`: the only glass of the lowest group, which has nothing to show (Clear and Tinted).
     private func measure(_ d: SceneDocument, _ s: ExplodedRenderer.Slot, slot: Int, lowest: Bool, scale: Double, reading: Reading,
                          white: CGImage, black: CGImage, onBlack: Bool, before: [Kept], quick: Bool) -> (Kept, Int)? {
         let g = d.groups[s.group], l = g.layers[s.layer]
@@ -395,9 +423,9 @@ final class MeasuredStack {
         if !l.glass { one.groups[0].specular = .off; one.groups[0].blurOn = false; one.groups[0].refractionOn = false }
         let still = ExplodedRenderer.geometry(one)
         var layer = Layer(id: s.id, slot: slot, group: s.group, mode: l.blendMode, groupMode: g.blendMode, glass: l.glass)
-        if l.glass, !lowest {
-            layer.bends = ExplodedRenderer.refracts(d, group: s.group)
-            layer.blur = ExplodedRenderer.blurs(d, group: s.group) ? g.blur / 16 : 0
+        if l.glass {
+            layer.bends = !lowest && ExplodedRenderer.refracts(d, group: s.group)
+            layer.blur = (!lowest || d.appearance == .tintedDark) && ExplodedRenderer.blurs(d, group: s.group) ? g.blur / 16 : 0
         }
         layer.groupOpacity = g.opacity
         if RenderEngine.translucentFill(l) { layer.filled = l.opacity * (l.fill.kind == .solid ? l.fill.color.a : 1) }
@@ -650,7 +678,7 @@ final class MeasuredStack {
         let w = Int((s.canvas.width * s.scale).rounded()), h = Int((s.canvas.height * s.scale).rounded())
         if under[l.id]?.width != w || under[l.id]?.height != h { under[l.id] = Self.halfFloats(w, h) }
         guard let one = l.system, let surface = under[l.id], let behind = texture(surface, usage: [.shaderRead, .shaderWrite]), let c = cb.makeComputeCommandEncoder() else { return nil }
-        gather(below, behind, l, plane, c)
+        gather(below, behind, l, plane, c, shape: s.shape)
         c.endEncoding()
         finish(cb)
         surface.lock(options: .readOnly, seed: nil)
@@ -748,6 +776,59 @@ final class MeasuredStack {
         return made
     }
 
+    /// The light on the icon's edge, read off the icon in a dark grey with nothing on it; in Clear and Tinted off its plate
+    /// over a grey.
+    private func rim(of d: SceneDocument, scale: Double) -> Rim? {
+        var bare = d, line: MTLTexture?, plate = SIMD2<Float>(0, 0)
+        let mono = d.appearance.isMono
+        bare.groups = []
+        if !mono {
+            bare.appearance = .default   // (the same in Dark)
+            bare.showCurrent()
+            bare.background = Fill(kind: .solid, color: RGBA(r: 0.2, g: 0.2, b: 0.2))   // (neither light nor dark enough anywhere for the thin line)
+        }
+        if let rim, rim.key == bare, rim.scale == scale { return rim.rim }
+        rimEngine.fullBleed = false
+        func shot(_ d: SceneDocument, _ scale: Double, _ steps: Int, over grey: CGFloat) -> IOSurface? {
+            rimEngine.iconSteps = steps
+            rimEngine.iconBackdrop = mono ? IconBackdrop(color: CGColor(srgbRed: grey, green: grey, blue: grey, alpha: 1)) : nil
+            return rimEngine.render(d, scale: scale, cached: true).image.flatMap { RenderEngine.surface($0) ?? RenderEngine.surface(ExplodedRenderer.halfFloat($0)) }
+        }
+        let still = ExplodedRenderer.geometry(bare)
+        if mono {
+            if let known = plateLight, known.key == still { plate = known.light } else {
+                func middle(over grey: CGFloat) -> Float? {
+                    shot(still, 0.0625, 0x807, over: grey).flatMap(FloatPixels.init(raw:)).map { px in
+                        0.2126 * px[px.w / 2, px.h / 2, 0] + 0.7152 * px[px.w / 2, px.h / 2, 1] + 0.0722 * px[px.w / 2, px.h / 2, 2]
+                    }
+                }
+                guard let low = middle(over: 0), let high = middle(over: 1) else { return nil }
+                plate = SIMD2(low, high)
+                plateLight = (still, plate)
+            }
+        } else if let known = self.line, known.key == still, known.scale == scale { line = known.picture } else {
+            var black = still
+            black.background = Fill(kind: .solid, color: RGBA(r: 0, g: 0, b: 0))
+            guard let own = shot(black, scale, 0x801, over: 0).flatMap({ texture($0) }), let cb = queue.makeCommandBuffer(), let copy = mipmapped(own, cb) else { return nil }
+            finish(cb)   // (a copy: the engine draws the next picture into the same surface)
+            line = copy
+            self.line = (still, scale, copy)
+        }
+        guard let icon = shot(bare, scale, 0x807, over: 0.5).flatMap({ texture($0) }), let out = make(1, icon.width, icon.height, mipmaps: true)?[0] else { return nil }
+        let reading = reading(of: d)
+        run(mipmaps: [out]) { c in
+            c.setComputePipelineState(pipelines(reading).rim)
+            var info = SIMD4<Float>(0, 0, 0, d.appearance == .tintedDark ? 1 : 0), weights = reading.weights
+            c.setBytes(&info, length: 16, index: 0)
+            c.setBytes(&weights, length: 16, index: 2)
+            for (i, t) in [icon, line ?? icon, out].enumerated() { c.setTexture(t, index: i) }
+            dispatch(c, icon.width, icon.height)
+        }
+        let made = Rim(picture: out, plate: plate)
+        rim = (bare, scale, made)
+        return made
+    }
+
     /// A copy of a picture with its smaller versions, in `old` if it fits.
     private func mipmapped(_ whole: MTLTexture, _ cb: MTLCommandBuffer, into old: MTLTexture? = nil) -> MTLTexture? {
         let fits = old?.width == whole.width && old?.height == whole.height
@@ -764,10 +845,12 @@ final class MeasuredStack {
     func rest(of s: Prepared, _ canvas: CGImage, depths: [Double]) -> MTLTexture? {
         let size = CGSize(width: canvas.width, height: canvas.height)
         let flat = ExplodeProjection(canvas: s.canvas, k: s.scale, center: CGPoint(x: size.width / 2, y: size.height / 2), yaw: 0, pitch: 0, spacing: 0, depths: depths, distance: 1e9)
-        guard let stack = compose(s, flat, size: size).flatMap({ texture($0) }), let shown = picture(canvas), let out = make(1, canvas.width, canvas.height)?[0] else { return nil }
+        guard let black = compose(s, flat, size: size, beside: 0).flatMap({ texture($0) }), let grey = compose(s, flat, size: size, over: Stage(colour: SIMD4(0.4, 0.4, 0.4, 1)), beside: 0).flatMap({ texture($0) }),
+              let shown = picture(canvas), let out = make(1, canvas.width, canvas.height)?[0] else { return nil }
+        drawing?.done.wait()
         run { c in
             c.setComputePipelineState(pipelines.colour.difference)
-            for (i, t) in [stack, shown, out].enumerated() { c.setTexture(t, index: i) }
+            for (i, t) in [black, grey, shown, out].enumerated() { c.setTexture(t, index: i) }
             dispatch(c, canvas.width, canvas.height)
         }
         return out
@@ -786,6 +869,24 @@ final class MeasuredStack {
         var fade: Float                  // how much of it shows (a plane on its way out or in)
         var cast: Int32 = 0              // `Cast`
         var filled: Float = 0            // `Layer.filled`
+        var rims: Float = 0              // how much of the light on the icon's edge it has
+        var through: Float = 0           // how much its glass shows of its group's glass behind it
+        var blur: Float = 0              // `Layer.blur`
+        var lower: Int32 = 0             // of its group's layers behind it, how many are at hand (`Lower`)
+        var beside: Float = 1            // how much its glass shows of what is beside the icon
+        var from: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>) = (.zero, .zero, .zero)     // the way back, from view pixels
+        var ground: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>) = (.zero, .zero, .zero)   // the same for the bottom plane,
+        var middle = SIMD2<Float>(0, 0), unused = SIMD2<Float>(0, 0)                     // whose middle is there
+    }
+    /// A layer behind a glass of its group: its plane and its pictures, as the shaders take them.
+    private struct Lower {
+        var plane: Plane
+        var fills, lights, marks, artwork, tint, map, soft, softFills, softLights: MTLResourceID
+        var spare = MTLResourceID()
+    }
+    /// What a glass has behind it of its group.
+    private struct Behind {
+        var layers: MTLBuffer, count: Int, pictures: [MTLTexture]
     }
 
     /// An appearance's glass plate for the views from now on (Clear and Tinted). On any thread, before `plateDone` returns. Always in
@@ -810,8 +911,10 @@ final class MeasuredStack {
     /// in. `rest` (Default and Dark): how much of `Prepared.rest` it shows. `plateDone` (Clear and Tinted): waits for the
     /// glass plate (`setPlate`), which may still be being drawn while the layers are. The GPU is still at the picture when
     /// this returns (`drawing`): the next view's plate is drawn meanwhile (waiting for it here, a stack over a picture
-    /// turned at 60 frames a second instead of 90). `whole`: the stage in the picture too, which is opaque then.
-    func compose(_ s: Prepared, _ p: ExplodeProjection, size: CGSize, over stage: Stage = .black, rest: Double = 0, whole: Bool = false,
+    /// turned at 60 frames a second instead of 90). `whole`: the stage in the picture too, which is opaque then. `rims`: how
+    /// much of its share of the light on the icon's edge each layer has, `through`: how much glass shows of its group's glass
+    /// behind it, `beside`: how much of what is beside the icon.
+    func compose(_ s: Prepared, _ p: ExplodeProjection, size: CGSize, over stage: Stage = .black, rest: Double = 0, whole: Bool = false, rims: Double = 0, through: Double = 0, beside: Double = 1,
                  plateOf appearance: Appearance? = nil, plateDone: (() -> Void)? = nil) -> IOSurface? {
         let width = Int(size.width), height = Int(size.height), colour = s.reading.colour, pipelines = pipelines(s.reading)
         drawing?.done.wait()   // (one at a time: they share the pictures)
@@ -826,9 +929,15 @@ final class MeasuredStack {
             targets = pictures + group
         }
         let view = CGRect(origin: .zero, size: CGSize(width: width, height: height))
-        let planes = s.layers.map { plane($0, p, view.size, veil: s.reading.veil) }
-        let places = s.layers.map { place($0, p, in: view) }
         let bottom = Layer(id: ExplodedRenderer.backgroundID, slot: 0, group: -1, mode: .normal, groupMode: .normal, glass: false)
+        let under = plane(bottom, p, view.size, veil: s.reading.veil), at = p.homogeneous(p.canvas.width / 2, p.canvas.height / 2, plane: 0)
+        let middle = SIMD2(Float(at.x / at.w), Float(at.y / at.w))
+        let planes = s.layers.map { l in
+            var u = plane(l, p, view.size, veil: s.reading.veil)
+            (u.rims, u.through, u.beside, u.ground, u.middle) = (s.rim == nil ? 0 : Float(rims), Float(through), s.shape == nil ? 1 : Float(beside), under.from, middle)
+            return u
+        }
+        let places = s.layers.map { place($0, p, in: view) }
         let ground = colour && s.base == nil ? .zero : place(bottom, p, in: view)
         // What is drawn. (Over a picture the whole view: a glass may show any of it.)
         let area = whole || colour && stage.picture != nil ? view : (places + [ground]).reduce(CGRect.null) { $1.isEmpty ? $0 : $0.union($1) }
@@ -871,6 +980,9 @@ final class MeasuredStack {
             cover(e)
         }
 
+        // How light the glass plate is, over black and white and over the stage; w 1: Tinted Dark, whose light adds up.
+        let plate = SIMD4<Float>(s.rim?.plate.x ?? 0, s.rim?.plate.y ?? 0, 0.2126 * stage.colour.x + 0.7152 * stage.colour.y + 0.0722 * stage.colour.z, s.reading.tint.w)
+        var edge = s.rim == nil ? 0 : Float(rims)
         var now = 0   // the picture being drawn
         var e = draw(into: targets[now], empty)
         if colour, let picture = stage.picture {
@@ -883,6 +995,8 @@ final class MeasuredStack {
             e.setRenderPipelineState(pipelines.base)
             e.setVertexBytes(&u, length: MemoryLayout<Plane>.stride, index: 0)
             e.setFragmentBytes(&weights, length: 16, index: 0)
+            e.setFragmentBytes(&edge, length: 4, index: 1)
+            e.setFragmentTexture(s.rim?.picture, index: 11)
             e.setFragmentTexture(base, index: 0)
             e.setFragmentTexture(colour ? nil : s.shape, index: 3)   // (the background is cut to it already)
             e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
@@ -913,13 +1027,21 @@ final class MeasuredStack {
                 clip(e, area)
                 continue
             }
-            let looks = (colour || n > 0) && (n..<m).contains { planes[$0].look > 0 && !places[$0].isEmpty }
-            var soft: [Int: MTLTexture] = [:]
+            // Glass with other glass of its group behind it.
+            let crossing = through <= 0 ? [] : (n..<m).filter { j in
+                planes[j].look & 3 > 0 && !places[j].isEmpty && (n..<j).contains { s.layers[$0].glass && places[$0].intersects(places[j]) }
+            }
+            // (In Tinted Dark the lowest group's has only the light on the plate's edge below it, which it blurs.)
+            let looks = !crossing.isEmpty || (n..<m).contains { planes[$0].look & 3 > 0 && !places[$0].isEmpty && (colour || n > 0 || edge > 0 && s.layers[$0].blur > 0) }
+            var soft: [Int: [MTLTexture]] = [:], behind: [Int: Behind] = [:]
             if looks {   // its glass shows the picture so far
                 e.endEncoding()
                 let below = targets[now]
                 now = 1 - now
-                for j in n..<m where s.layers[j].blur > 0 && !places[j].isEmpty { soft[j] = blurBelow(s.layers[j], planes[j], at: j, below, s, cb) }
+                for j in n..<m where !places[j].isEmpty {
+                    if crossing.contains(j) { behind[j] = lower((n..<j).filter { !places[$0].isEmpty }, planes, soft, s) }
+                    if s.layers[j].blur > 0 { soft[j] = blurBelow(s.layers[j], planes[j], at: j, below, s, cb, behind: behind[j], plate: plate) }
+                }
                 e = draw(into: targets[now], empty)
                 e.setFragmentTexture(below, index: 4)   // (carried over whole first)
             } else {
@@ -931,16 +1053,24 @@ final class MeasuredStack {
                 clip(e, here)
             }
             begin(e, carries: false)   // (only here: elsewhere the picture stays as it is)
-            e.setRenderPipelineState(pipelines.layer)
+            var plate = plate
+            e.setFragmentBytes(&plate, length: 16, index: 2)
+            e.setFragmentTexture(s.rim?.picture, index: 11)
+            e.setFragmentTexture(colour ? nil : stage.picture, index: 12)
             for j in n..<m where !places[j].isEmpty {
                 let l = s.layers[j], none = l.parts[2]
                 var u = planes[j]
-                if !looks { u.look = 0 }
-                u.cast = l.cast.rawValue
-                u.filled = Float(l.filled)
+                if !looks { u.look &= 8 }
+                if let b = behind[j] {
+                    u.lower = Int32(b.count)
+                    e.setRenderPipelineState(pipelines.through)
+                    e.setFragmentBuffer(b.layers, offset: 0, index: 1)
+                    e.useResources(b.pictures, usage: .read, stages: .fragment)
+                } else { e.setRenderPipelineState(pipelines.layer) }
                 for i in 0..<3 { e.setFragmentTexture(l.parts[i], index: i) }
                 e.setFragmentTexture(s.shape, index: 3)
-                for (i, t) in [(5, l.maps.first), (6, soft[j]), (7, l.parts.count > 3 ? l.parts[3] : nil), (8, l.maps.count > 1 ? l.maps[1] : nil), (9, l.maps.last), (10, l.castColour)] { e.setFragmentTexture(t ?? none, index: i) }
+                for (i, t) in [(5, l.maps.first), (6, soft[j]?[0]), (7, l.parts.count > 3 ? l.parts[3] : nil), (8, l.maps.count > 1 ? l.maps[1] : nil), (9, l.maps.last), (10, l.castColour),
+                               (13, soft[j].flatMap { $0.count > 1 ? $0[1] : nil }), (14, soft[j].flatMap { $0.count > 1 ? $0[2] : nil })] { e.setFragmentTexture(t ?? none, index: i) }
                 sheet(e, u)
             }
             var group = SIMD4<Float>(s.reading.veil, Float(s.layers[n].groupMode.number), Float(s.layers[n].groupOpacity), 0)
@@ -960,11 +1090,14 @@ final class MeasuredStack {
             e.setRenderPipelineState(pipelines.rest)
             e.setVertexBytes(&u, length: MemoryLayout<Plane>.stride, index: 0)
             e.setFragmentBytes(&strength, length: 4, index: 0)
+            var behind = stage.colour
+            e.setFragmentBytes(&behind, length: 16, index: 1)
             e.setFragmentTexture(picture, index: 0)
+            e.setFragmentTexture(stage.picture, index: 1)
             e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         }
         e.endEncoding()
-        var layers: MTLCommandBuffer?, plate: MTLTexture?
+        var layers: MTLCommandBuffer?, shown: MTLTexture?
         if let plateDone, let appearance {
             cb.commit()
             layers = cb
@@ -977,16 +1110,18 @@ final class MeasuredStack {
                     made.waits = false
                     plateLock.withLock { plates[appearance] = made }
                 }
-                plate = made.small
+                shown = made.small
             }
         }
         e = draw(into: out.texture, nothing)
         var behind = stage.colour, tint = s.reading.tint, weights = s.reading.weights
         if tint.w > 0, let c = Self.colour(tint, in: stage.space) { tint = c }
-        if layers != nil, let plate, !ground.isEmpty {
+        if layers != nil, let shown, !ground.isEmpty {
             e.setRenderPipelineState(pipelines.plate)
             e.setFragmentBytes(&tint, length: 16, index: 1)
-            e.setFragmentTexture(plate, index: 0)
+            e.setFragmentBytes(&edge, length: 4, index: 2)
+            e.setFragmentTexture(s.rim?.picture, index: 11)
+            e.setFragmentTexture(shown, index: 0)
             e.setFragmentTexture(s.base, index: 1)
             e.setFragmentTexture(s.shape, index: 3)
             var u = plane(bottom, p, view.size, veil: s.reading.veil)
@@ -1026,9 +1161,32 @@ final class MeasuredStack {
     private func plane(_ l: Layer, _ p: ExplodeProjection, _ view: CGSize, veil: Float) -> Plane {
         let o = p.homogeneous(0, 0, plane: l.slot), x = p.homogeneous(p.canvas.width, 0, plane: l.slot), y = p.homogeneous(0, p.canvas.height, plane: l.slot)
         let w = Float(view.width), h = Float(view.height)
+        // The inverse of (x, y, origin), but for its size.
+        let a = SIMD3(x.x - o.x, x.y - o.y, x.w - o.w), b = SIMD3(y.x - o.x, y.y - o.y, y.w - o.w), c = SIMD3(o.x, o.y, o.w)
+        func cross(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> SIMD3<Double> { SIMD3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) }
+        let rows = [cross(b, c), cross(c, a), cross(a, b)], size = (a * rows[0]).sum()
+        func column(_ i: Int) -> SIMD4<Float> { abs(size) < 1e-12 ? .zero : SIMD4(SIMD3<Float>(SIMD3(rows[0][i], rows[1][i], rows[2][i]) / size), 0) }
         return Plane(x: SIMD4(Float(x.x - o.x), Float(x.y - o.y), Float(x.w - o.w), 0), y: SIMD4(Float(y.x - o.x), Float(y.y - o.y), Float(y.w - o.w), 0),
                      origin: SIMD4(Float(o.x), Float(o.y), Float(o.w), 0), view: SIMD4(w, h, 1 / w, 1 / h), veil: veil,
-                     mode: Int32(l.mode.number), glass: l.glass ? 1 : 0, look: (l.bends ? 1 : 0) + (l.blur > 0 ? 2 : 0) + (l.maps.count > 1 ? 4 : 0), box: l.box, fade: Float(p.fade(l.slot)))
+                     mode: Int32(l.mode.number), glass: l.glass ? 1 : 0, look: (l.bends ? 1 : 0) + (l.blur > 0 ? 2 : 0) + (l.maps.count > 1 ? 4 : 0) + (l.groupMode != .normal ? 8 : 0), box: l.box, fade: Float(p.fade(l.slot)),
+                     cast: l.cast.rawValue, filled: Float(l.filled), blur: Float(l.blur), from: (column(0), column(1), column(2)))
+    }
+
+    /// The layers `js` of a group for a glass over them.
+    private func lower(_ js: [Int], _ planes: [Plane], _ soft: [Int: [MTLTexture]], _ s: Prepared) -> Behind? {
+        var pictures: [MTLTexture] = []
+        func add(_ t: MTLTexture?) -> MTLResourceID {
+            guard let t else { return MTLResourceID() }
+            pictures.append(t)
+            return t.gpuResourceID
+        }
+        let list = js.map { j in
+            let l = s.layers[j], blurred = soft[j] ?? []
+            return Lower(plane: planes[j], fills: add(l.parts[0]), lights: add(l.parts[1]), marks: add(l.parts[2]), artwork: add(l.parts.count > 3 ? l.parts[3] : nil), tint: add(l.castColour),
+                         map: add(l.maps.first), soft: add(blurred.first), softFills: add(blurred.count > 1 ? blurred[1] : nil), softLights: add(blurred.count > 1 ? blurred[2] : nil))
+        }
+        guard let buffer = device.makeBuffer(bytes: list, length: MemoryLayout<Lower>.stride * list.count, options: .storageModeShared) else { return nil }
+        return Behind(layers: buffer, count: list.count, pictures: pictures)
     }
 
     /// Where a layer lies in the view, in whole pixels.
@@ -1045,42 +1203,70 @@ final class MeasuredStack {
     }
 
     /// What a blurring glass shows of the picture below, laid out in its own plane: bent first, if it bends too, then
-    /// blurred within the glass.
-    private func blurBelow(_ l: Layer, _ plane: Plane, at j: Int, _ below: MTLTexture, _ s: Prepared, _ cb: MTLCommandBuffer) -> MTLTexture? {
-        // As fine as the blur needs: 10 pixels to its sigma.
-        let side = min(max(Int((10 / l.blur / 32).rounded(.up)) * 32, 128), 1024), short = min(s.canvas.width, s.canvas.height)
+    /// blurred within the glass. With `behind` also the fills of its group's glass next to it, and the light on them.
+    private func blurBelow(_ l: Layer, _ plane: Plane, at j: Int, _ below: MTLTexture, _ s: Prepared, _ cb: MTLCommandBuffer, behind: Behind?, plate: SIMD4<Float>) -> [MTLTexture]? {
+        // As fine as the blur needs: 10 pixels to its sigma, or 4 (less than a level off) where there are three pictures to blur.
+        let side = min(max(Int(((behind == nil ? 10 : 4) / l.blur / 32).rounded(.up)) * 32, 128), 1024), short = min(s.canvas.width, s.canvas.height)
         let w = Int((Double(side) * s.canvas.width / short).rounded()), h = Int((Double(side) * s.canvas.height / short).rounded())
         func picture(_ k: Int) -> MTLTexture? {
             let key = "\(j) \(k) \(w) \(h)"
             if blurred[key] == nil { blurred[key] = make(1, w, h)?[0] }
             return blurred[key]
         }
-        guard let a = picture(0), let b = picture(1), let c = cb.makeComputeCommandEncoder() else { return nil }
-        gather(below, a, l, plane, c)
+        let made = (0..<(behind == nil ? 1 : 3)).compactMap { picture($0 == 0 ? 0 : $0 + 1) }
+        guard made.count == (behind == nil ? 1 : 3), let between = picture(1), let c = cb.makeComputeCommandEncoder() else { return nil }
         let sigma = l.blur * Double(side), reach = min(Int((sigma * 2.2).rounded(.up)), 63)   // (the renderer's ends there too)
+        /// The part its glass lies in, and so much around it.
+        func part(_ x: Int, _ y: Int) -> (x: Int, y: Int, width: Int, height: Int) {
+            func along(_ from: Float, _ length: Float, _ all: Int, _ more: Int) -> (Int, Int) {
+                let first = max(Int((Double(from) * Double(all)).rounded(.down)) - 2 - more, 0), last = min(Int((Double(from + length) * Double(all)).rounded(.up)) + 2 + more, all)
+                return (first, max(last - first, 1))
+            }
+            let (left, width) = along(l.box.x, l.box.z, w, x), (top, height) = along(l.box.y, l.box.w, h, y)
+            return (left, top, width, height)
+        }
+        func draw(_ p: (x: Int, y: Int, width: Int, height: Int)) {
+            var from = SIMD2<UInt32>(UInt32(p.x), UInt32(p.y))
+            c.setBytes(&from, length: 8, index: 5)
+            dispatch(c, p.width, p.height)
+        }
+        if let behind {
+            var u = plane, light = plate.w > 0 ? -1 : plate.x + (plate.y - plate.x) * plate.z
+            u.lower = Int32(behind.count)
+            c.setComputePipelineState(pipelines(s.reading).gatherGroup)
+            c.setBytes(&u, length: MemoryLayout<Plane>.stride, index: 0)
+            c.setBuffer(behind.layers, offset: 0, index: 1)
+            c.setBytes(&light, length: 4, index: 2)
+            for (i, t) in ([below, l.maps.first, s.shape, s.rim?.picture, made[0], made[1], made[2]] as [MTLTexture?]).enumerated() { c.setTexture(t, index: i) }
+            c.useResources(behind.pictures, usage: .read)
+            draw(part(reach, reach))
+        } else { gather(below, made[0], l, plane, c, shape: s.shape, part(reach, reach)) }
         let bell = (0...reach).map { exp(-Double($0 * $0) / (2 * sigma * sigma)) }, sum = bell[0] + 2 * bell.dropFirst().reduce(0, +)
         let weights = bell.map { Float($0 / sum) }
         c.setComputePipelineState(pipelines.colour.blur)
         c.setBytes(weights, length: weights.count * 4, index: 1)
-        for (from, to, x, y) in [(a, b, 1, 0), (b, a, 0, 1)] {
-            var info = SIMD4<Int32>(Int32(x), Int32(y), Int32(reach), 0)
-            c.setTexture(from, index: 0)
-            c.setTexture(to, index: 1)
-            c.setBytes(&info, length: 16, index: 0)
-            dispatch(c, w, h)
+        for a in made {
+            for (from, to, x, y) in [(a, between, 1, 0), (between, a, 0, 1)] {
+                var info = SIMD4<Int32>(Int32(x), Int32(y), Int32(reach), 0)
+                c.setTexture(from, index: 0)
+                c.setTexture(to, index: 1)
+                c.setBytes(&info, length: 16, index: 0)
+                draw(part(0, x == 1 ? reach : 0))
+            }
         }
         c.endEncoding()
-        return a
+        return made
     }
 
     /// The picture below as a plane has it behind it, bent as its glass bends it.
-    private func gather(_ below: MTLTexture, _ out: MTLTexture, _ l: Layer, _ plane: Plane, _ c: MTLComputeCommandEncoder) {
-        var u = plane
+    private func gather(_ below: MTLTexture, _ out: MTLTexture, _ l: Layer, _ plane: Plane, _ c: MTLComputeCommandEncoder, shape: MTLTexture?, _ part: (x: Int, y: Int, width: Int, height: Int)? = nil) {
+        var u = plane, from = SIMD2<UInt32>(UInt32(part?.x ?? 0), UInt32(part?.y ?? 0))
         let none = l.parts[0]
         c.setComputePipelineState(pipelines.colour.gather)
-        for (i, t) in [below, out, l.maps.first ?? none, l.maps.count > 1 ? l.maps[1] : none, l.maps.last ?? none].enumerated() { c.setTexture(t, index: i) }
+        for (i, t) in [below, out, l.maps.first ?? none, l.maps.count > 1 ? l.maps[1] : none, l.maps.last ?? none, shape].enumerated() { c.setTexture(t, index: i) }
         c.setBytes(&u, length: MemoryLayout<Plane>.stride, index: 0)
-        dispatch(c, out.width, out.height)
+        c.setBytes(&from, length: 8, index: 5)
+        dispatch(c, part?.width ?? out.width, part?.height ?? out.height)
     }
 
     // MARK: Metal

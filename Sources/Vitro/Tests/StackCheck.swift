@@ -48,6 +48,7 @@ extension SelfTest {
             func request(_ d: SceneDocument, _ p: ExplodeProjection? = nil, _ viewport: CGSize? = nil) -> ExplodedRenderer.Request {
                 var r = ExplodedRenderer.Request(document: d, projection: p ?? view(size), viewport: viewport ?? size, scale: scale, stage: grey)
                 r.iconBackdrop = IconBackdrop(color: grey)
+                r.amount = 0
                 return r
             }
             let engine = RenderEngine()

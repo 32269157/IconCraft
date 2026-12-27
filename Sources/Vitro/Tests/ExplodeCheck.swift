@@ -69,6 +69,7 @@ extension SelfTest {
                 var r = flat(depths)
                 r.measuresRest = rest > 0
                 r.rest = rest
+                r.amount = 0
                 let frame = renderer.render(r)
                 guard let picture = renderer.picture(frame, r) else { continue }
                 _ = Rasterizer.writePNG(picture, to: dir.appendingPathComponent("\(name).png"))

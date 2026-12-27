@@ -1065,6 +1065,7 @@ enum SelfTest {
         if arguments.contains("--explode") { runExplodeCheck(); return true }
         if arguments.contains("--mipmapcheck") { runMipmapCheck(); return true }
         if arguments.contains("--stackcheck") { runStackCheck(); return true }
+        if arguments.contains("--lookcheck") { runLookCheck(); return true }
         if arguments.contains("--planeedgecheck") { runPlaneEdgeCheck(); return true }
         if arguments.contains("--specularcheck") { runSpecularCheck(); return true }
         if arguments.contains("--motioncheck") { runMotionCheck(); return true }
@@ -1803,6 +1804,8 @@ enum SelfTest {
                     changedAt.append(tickNow)
                     if let a = Appearance(rawValue: what) { store.document.appearance = a }
                     else if what == "every" { store.explodesEveryLayer.toggle() }   // (this run's only)
+                    else if what == "edge" { store.explodesEdgeLight.toggle() }
+                    else if what == "through" { store.explodesGlassThrough.toggle() }
                     else if what == "hide", case let slots = ExplodedRenderer.layout(of: store.document), slots.count > 1 {
                         let s = slots[(slots.count + 1) / 2]
                         hiddenLayer = s.id

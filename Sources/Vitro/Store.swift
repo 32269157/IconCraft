@@ -329,6 +329,22 @@ final class Store: ObservableObject {
         explodesHalfLight = on
         UserDefaults.standard.set(on, forKey: "explodeHalfLight")
     }
+    /// Settings ▸ General: in the exploded view, every layer that reaches the icon's edge has the light there.
+    @Published var explodesEdgeLight = ExplodedRenderer.lightsEveryEdge {
+        didSet { ExplodedRenderer.lightsEveryEdge = explodesEdgeLight; explodedSink?() }
+    }
+    func setExplodesEdgeLight(_ on: Bool) {
+        explodesEdgeLight = on
+        UserDefaults.standard.set(on, forKey: "explodeEdgeLight")
+    }
+    /// Settings ▸ General: in the exploded view, glass shows other glass of its group behind it.
+    @Published var explodesGlassThrough = ExplodedRenderer.showsGlassThroughGlass {
+        didSet { ExplodedRenderer.showsGlassThroughGlass = explodesGlassThrough; explodedSink?() }
+    }
+    func setExplodesGlassThrough(_ on: Bool) {
+        explodesGlassThrough = on
+        UserDefaults.standard.set(on, forKey: "explodeGlassThrough")
+    }
     @Published var problem: String?
     /// The exploded 3D view in place of the canvas (Exploded.swift). The canvas does not render meanwhile.
     @Published var exploded = false {
