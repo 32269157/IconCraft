@@ -29,6 +29,22 @@ enum IconImport {
         var title: String
         var mac = false
         var watch = false   // a watchOS app (UIDeviceFamily 4 alone): its icon is round
+        var folder: URL?    // an iOS app's own folder, where icons that aren't in its catalog lie as pictures
+        /// An iOS app's other icons (CFBundleAlternateIcons), which it lets people choose: each one's name in the catalog
+        /// and the picture files it names. An app can only switch to an icon it declares, so these are all it has.
+        var alternates: [(name: String, files: [String])] = []
+        var bareCatalog = false   // an Assets.car chosen by itself: nothing says which of its icons are the app's
+    }
+
+    /// One of the icons an app brings.
+    struct AppIcon {
+        enum Kind: Equatable {
+            case layered      // an Icon Composer layer stack
+            case flat         // an icon set in the catalog
+            case file(URL)    // a picture beside the catalog (Duolingo's StreakSaverAppIcon@3x.png)
+        }
+        var name: String
+        var kind: Kind
     }
 
     enum Failure: LocalizedError {
@@ -52,7 +68,7 @@ enum IconImport {
         case "car":
             // A catalog inside an app is named after the app.
             let app = url.pathComponents.last { $0.hasSuffix(".app") }.map { String($0.dropLast(4)) }
-            return Source(catalog: url, iconName: nil, title: app ?? title, mac: url.path.contains(".app/Contents/"))
+            return Source(catalog: url, iconName: nil, title: app ?? title, mac: url.path.contains(".app/Contents/"), bareCatalog: true)
         case "ipa":
             let dest = tempFolder.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
@@ -94,12 +110,123 @@ enum IconImport {
                 let u = root.appendingPathComponent("Contents/Resources/AppIcon.icns")
                 if fm.fileExists(atPath: u.path) { icns = u }
             }
+            let icons = mac ? [:] : declaredIcons(plist)
+            // An iOS app from before asset catalogs: its icon as pictures.
+            if !mac { icns = pictureFile(icons[""] ?? [], in: root) }
             let hasCatalog = fm.fileExists(atPath: car.path)
             guard hasCatalog || icns != nil else { throw Failure.noCatalog(url.lastPathComponent) }
             let families = plist["UIDeviceFamily"] as? [Int] ?? []
             return Source(catalog: hasCatalog ? car : nil, iconFile: icns, iconName: iconName(plist), title: display, mac: mac,
-                          watch: families == [4])
+                          watch: families == [4], folder: mac ? nil : root,
+                          alternates: icons.filter { $0.key != "" }.map { (name: $0.key, files: $0.value) }
+                              .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending })
         }
+    }
+
+    /// The icons an iOS app's Info.plist declares, iPhone's and iPad's together: catalog name → picture files, the app's
+    /// own under "".
+    static func declaredIcons(_ plist: [String: Any]) -> [String: [String]] {
+        func files(_ o: [String: Any]) -> [String] {
+            (o["CFBundleIconFiles"] as? [String] ?? []) + [o["CFBundleIconFile"] as? String].compactMap { $0 }
+        }
+        var out = ["": files(plist)]
+        for key in ["CFBundleIcons", "CFBundleIcons~ipad"] {
+            guard let icons = plist[key] as? [String: Any] else { continue }
+            if let primary = icons["CFBundlePrimaryIcon"] as? [String: Any] { out[""]! += files(primary) }
+            for (name, value) in icons["CFBundleAlternateIcons"] as? [String: Any] ?? [:] {
+                guard let icon = value as? [String: Any] else { continue }
+                out[icon["CFBundleIconName"] as? String ?? name, default: []] += files(icon)
+            }
+        }
+        return out
+    }
+
+    /// The largest picture that `names` (CFBundleIconFiles) stand for: "Name" is Name.png, Name@2x.png, Name@3x~ipad.png…
+    static func pictureFile(_ names: [String], in folder: URL) -> URL? {
+        func base(_ file: String) -> String {
+            var n = file
+            if n.lowercased().hasSuffix(".png") { n.removeLast(4) }
+            for end in ["~ipad", "~iphone"] where n.hasSuffix(end) { n.removeLast(end.count) }
+            for end in ["@2x", "@3x"] where n.hasSuffix(end) { n.removeLast(end.count) }
+            return n
+        }
+        var best: (url: URL, width: Int)?
+        for (sub, wanted) in Dictionary(grouping: Set(names), by: { ($0 as NSString).deletingLastPathComponent }) {
+            let bases = Set(wanted.map { base(($0 as NSString).lastPathComponent) })
+            let dir = sub.isEmpty ? folder : folder.appendingPathComponent(sub)
+            for file in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+            where file.lowercased().hasSuffix(".png") && bases.contains(base(file)) {
+                let url = dir.appendingPathComponent(file)
+                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                      let size = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                      let width = size[kCGImagePropertyPixelWidth] as? Int, width > best?.width ?? 0 else { continue }
+                best = (url, width)
+            }
+        }
+        return best?.url
+    }
+
+    /// Every icon that can be imported from `source`: its layer stacks, then its flat icons — the app's own and the
+    /// alternates it declares, or for a catalog alone every icon set in it. actool adds a flat copy of each layered icon,
+    /// under the same name, for older systems: listed once.
+    static func icons(of source: Source) throws -> [AppIcon] {
+        let catalog = try source.catalog.map { try GRCatalog(url: $0) }
+        var out = (catalog?.iconStackNames() ?? []).map { AppIcon(name: $0, kind: .layered) }
+        var seen = Set(out.map(\.name))
+        if source.bareCatalog {
+            return out + (catalog?.flatIconNames() ?? []).filter { !seen.contains($0) }.map { AppIcon(name: $0, kind: .flat) }
+        }
+        func add(_ name: String, _ picture: () -> URL?) {
+            guard !seen.contains(name) else { return }
+            if catalog?.flatIcon(name) != nil {
+                out.append(AppIcon(name: name, kind: .flat))
+            } else if let file = picture() {
+                out.append(AppIcon(name: name, kind: .file(file)))
+            } else {
+                return
+            }
+            seen.insert(name)
+        }
+        // (An app whose catalog has stacks but none for the name it gives: the stacks alone, unless a flat icon has it.)
+        if source.iconName != nil || out.isEmpty { add(source.iconName ?? "AppIcon") { out.isEmpty ? source.iconFile : nil } }
+        for a in source.alternates { add(a.name) { source.folder.flatMap { pictureFile(a.files, in: $0) } } }
+        return out
+    }
+
+    /// The one of `icons` that is the app's own, when that is clear.
+    static func ownIcon(_ icons: [AppIcon], of source: Source) -> AppIcon? {
+        icons.first { $0.name == source.iconName } ?? (icons.count == 1 ? icons[0] : nil)
+    }
+
+    /// Writes `icon`, one of `source`'s, as `folder/title.icon`.
+    static func makeIcon(_ icon: AppIcon, from source: Source, title: String, in folder: URL) throws -> Result {
+        if case .file(let picture) = icon.kind {
+            return try makeIcon(catalog: nil, name: icon.name, title: title, in: folder, iconFile: picture, watch: source.watch)
+        }
+        return try makeIcon(catalog: source.catalog, name: icon.name, title: title, in: folder, iconFile: source.iconFile, watch: source.watch)
+    }
+
+    /// A small picture of `icon` to choose it by, in the shape its system gives it.
+    static func picture(of icon: AppIcon, from source: Source, catalog: GRCatalog?, pixels: Int) -> CGImage? {
+        let image: CGImage?
+        switch icon.kind {
+        case .layered:
+            let watch = catalog?.isWatchStack(icon.name) == true
+            return catalog?.renderStack(icon.name, dark: false, clear: false, pixels: CGFloat(pixels), deviceClass: watch ? Platform.watch.deviceClass : 0)
+        case .flat: image = catalog?.flatIcon(icon.name)
+        case .file(let url): image = largestImage(url)
+        }
+        guard let image, let ctx = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: CGColorSpace(name: CGColorSpace.displayP3)!,
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let rect = CGRect(x: 0, y: 0, width: pixels, height: pixels)
+        ctx.interpolationQuality = .high
+        if !source.mac {   // (a Mac's flat icon has its own shape and margins)
+            ctx.addPath(source.watch ? CGPath(ellipseIn: rect, transform: nil) : ConcentricRing.continuous(rect, rect.width * 0.225))
+            ctx.clip()
+        }
+        ctx.draw(image, in: rect)
+        return ctx.makeImage()
     }
 
     /// CFBundleIconName, or the primary icon's name under CFBundleIcons (iOS).
@@ -277,8 +404,11 @@ enum IconImport {
         var root: [String: Any]
         if stacks.isEmpty {
             guard let image = catalog?.flatIcon(name) ?? iconFile.flatMap(largestImage) else { throw Failure.noIcon(title) }
-            root = try flatIcon(image, assets: assets)
-            result.notes.append("This icon wasn’t made with Icon Composer. It was imported as a single image.")
+            let dark = catalog?.darkFlatIcon(name)
+            root = try flatIcon(image, dark: dark, assets: assets)
+            var note = "This icon wasn’t made with Icon Composer. It was imported as a single image" + (dark == nil ? "." : ", with another for Dark.")
+            if max(image.width, image.height) < Int(IconFile.canvas) { note += " The largest size the app has is \(image.width) × \(image.height) pixels." }
+            result.notes.append(note)
         } else {
             var builder = Builder(assets: assets, stacks: stacks)
             root = try builder.build()
@@ -315,19 +445,31 @@ enum IconImport {
         return Result(url: out, notes: builder.notes)
     }
 
-    /// An icon from one picture filling the canvas, with Icon Composer's effects off.
-    private static func flatIcon(_ image: CGImage, assets: URL) throws -> [String: Any] {
-        let file = assets.appendingPathComponent("Icon.png")
-        guard Rasterizer.writePNG(image, to: file) else { throw CocoaError(.fileWriteUnknown) }
-        let layer: [String: Any] = [
-            "name": "Icon", "image-name": "Icon.png", "glass": false,
-            "position": ["scale": round5(IconFile.canvas / Double(image.width)), "translation-in-points": [0, 0]],
-        ]
+    /// An icon from one picture filling the canvas (and another in Dark), with Icon Composer's effects off.
+    private static func flatIcon(_ image: CGImage, dark: CGImage?, assets: URL) throws -> [String: Any] {
+        func write(_ image: CGImage, _ name: String) throws -> [String: Any] {
+            guard Rasterizer.writePNG(image, to: assets.appendingPathComponent(name)) else { throw CocoaError(.fileWriteUnknown) }
+            return ["scale": round5(IconFile.canvas / Double(image.width)), "translation-in-points": [0, 0]]
+        }
+        func perAppearance(_ light: Any, _ dark: Any) -> [[String: Any]] { [["value": light], ["appearance": "dark", "value": dark]] }
+        var layer: [String: Any] = ["name": "Icon", "glass": false]
+        let place = try write(image, "Icon.png")
+        if let dark {
+            layer["image-name-specializations"] = perAppearance("Icon.png", "Icon Dark.png")
+            let darkPlace = try write(dark, "Icon Dark.png")
+            if same(place, darkPlace) { layer["position"] = place } else { layer["position-specializations"] = perAppearance(place, darkPlace) }
+        } else {
+            layer["image-name"] = "Icon.png"
+            layer["position"] = place
+        }
         let group: [String: Any] = [
             "name": "Group", "layers": [layer], "specular": false, "shadow": ["kind": "none", "opacity": 0.5],
             "translucency": ["enabled": false, "value": 0.5], "lighting": "individual",
         ]
-        return ["fill": "system-light", "groups": [group], "supported-platforms": IconFile.defaultPlatforms]
+        var root: [String: Any] = ["groups": [group], "supported-platforms": IconFile.defaultPlatforms]
+        // Dark artwork may leave its background out (Apple's templates do): iOS puts it on System Dark.
+        if dark == nil { root["fill"] = "system-light" } else { root["fill-specializations"] = perAppearance("system-light", "system-dark") }
+        return root
     }
 
     private struct Builder {

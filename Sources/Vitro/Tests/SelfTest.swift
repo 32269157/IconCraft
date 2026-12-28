@@ -1303,6 +1303,7 @@ enum SelfTest {
         if arguments.contains("--watchedit") { runWatchEdit(); return true }
         if arguments.contains("--importcheck") { runImportCheck(); return true }
         if arguments.contains("--importapp") { runImportApp(); return true }
+        if arguments.contains("--alternatecheck") { runAlternateCheck(); return true }
         if arguments.contains("--simcheck") { runSimCheck(); return true }
         if arguments.contains("--graphiccheck") { runGraphicCheck(); return true }
         if arguments.contains("--simstacks") { runSimStacks(); return true }

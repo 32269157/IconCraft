@@ -674,13 +674,23 @@ import GlassRenderer
                 throw Failure.usage("unexpected argument “\(o.positional[1])” (vitro help import)")
             }
             let source = try IconImport.source(for: url)
-            let names = try IconImport.stackNames(source.catalog)
-            if list { listing(names.map { ($0, $0 == source.iconName ? "the app's icon" : "") }, r); return }
+            let icons = try IconImport.icons(of: source)
+            if list {
+                listing(icons.map { icon in
+                    (icon.name, [icon.name == source.iconName ? "the app's icon" : nil, icon.kind == .layered ? nil : "a flat image"]
+                        .compactMap { $0 }.joined(separator: ", "))
+                }, r)
+                return
+            }
             let stack = o.value("stack")
-            if let stack, !names.contains(stack) { throw Failure(message: "no stack “\(stack)”: \(names.joined(separator: ", "))") }
-            let n = stack ?? source.iconName.flatMap { names.contains($0) ? $0 : nil } ?? names.first ?? source.iconName ?? "AppIcon"
+            if let stack, !icons.contains(where: { $0.name == stack }) {
+                throw Failure(message: "no icon “\(stack)”: \(icons.map(\.name).joined(separator: ", "))")
+            }
+            guard let icon = icons.first(where: { $0.name == stack }) ?? IconImport.ownIcon(icons, of: source) ?? icons.first else {
+                throw IconImport.Failure.noIcon(source.title)
+            }
             let title = stack.map { source.title + " " + $0 } ?? source.title
-            let result = try IconImport.makeIcon(catalog: source.catalog, name: n, title: title, in: folder, iconFile: source.iconFile, watch: source.watch)
+            let result = try IconImport.makeIcon(icon, from: source, title: title, in: folder)
             made = (result.url, title, result.notes)
         }
         guard let made else { return }
@@ -1732,8 +1742,9 @@ enum Help {
             vitro import simulator NAME [--runtime 26.5] [--list]
             vitro import calendar [--date YYYY-MM-DD] [--month] [--language ja] [--black|--red]
             vitro import clock [--time HH:MM[:SS]] [--second-hand] [--numerals latin|arabic|devanagari]
-              Writes an .icon (default: the title in the current folder). Imported icons are for study and reference:
-              they belong to their owners.
+              Writes an .icon (default: the title in the current folder). An app's --list has its alternate icons too;
+              --stack takes one of them by name. A flat icon comes in as a single image. Imported icons are for study
+              and reference: they belong to their owners.
             """
         case "info": return """
             vitro info X.icon [--json]

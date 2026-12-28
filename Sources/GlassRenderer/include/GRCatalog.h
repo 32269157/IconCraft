@@ -34,6 +34,11 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable NSDictionary *)iconStack:(NSString *)name appearance:(NSString *)appearance localization:(nullable NSString *)localization;
 /// The largest flat image of a non-layered app icon, for apps built before Icon Composer.
 - (nullable CGImageRef)flatIcon:(NSString *)name CF_RETURNS_RETAINED;
+/// Its largest image for Dark; NULL when the catalog has none of its own.
+- (nullable CGImageRef)darkFlatIcon:(NSString *)name CF_RETURNS_RETAINED;
+/// Names of the icon sets in the catalog, sorted: an app's flat icons (its alternates too), document icons, and the flat
+/// copies actool makes of layered icons.
+- (NSArray<NSString *> *)flatIconNames;
 /// The system's own render of a stack: the catalog's stack for `appearance` (ISAppearanceTintable for Clear, where the
 /// catalog has it) finalized by IconRendering and drawn `pixels` square, the plate filling the image (no margin or
 /// shadow). deviceClass: 7 is what IconServices passes on macOS, 0 for iOS. NULL when it cannot be drawn.

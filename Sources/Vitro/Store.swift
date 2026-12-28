@@ -1409,19 +1409,16 @@ final class Store: ObservableObject {
     func importIcon(from url: URL, generation: Int? = nil) {
         do {
             let source = try IconImport.source(for: url)
-            let names = try IconImport.stackNames(source.catalog)
-            var name = source.iconName.flatMap { names.contains($0) ? $0 : nil } ?? (names.count == 1 ? names[0] : nil)
-            if name == nil || names.count > 1 {
-                if names.isEmpty {
-                    name = source.iconName ?? "AppIcon"   // a flat icon from before Icon Composer, if there is one
-                } else {
-                    guard let picked = Self.pickStack(names, preferred: name, app: source.title) else { return }
-                    name = picked
-                }
+            let icons = try IconImport.icons(of: source)
+            var icon = IconImport.ownIcon(icons, of: source)
+            if icons.count > 1 {
+                guard let picked = try Self.pickIcon(icons, preferred: icon, from: source) else { return }
+                icon = picked
             }
+            guard let icon else { throw IconImport.Failure.noIcon(source.title) }
             let folder = IconImport.tempFolder.appendingPathComponent(UUID().uuidString)
-            let title = names.count <= 1 || name == source.iconName ? source.title : source.title + " " + name!
-            let result = try IconImport.makeIcon(catalog: source.catalog, name: name!, title: title, in: folder, iconFile: source.iconFile, watch: source.watch)
+            let title = icons.count <= 1 || icon.name == source.iconName ? source.title : source.title + " " + icon.name
+            let result = try IconImport.makeIcon(icon, from: source, title: title, in: folder)
             var doc = try IconFile.read(result.url)
             // Drawn as its system draws it: an iOS 26 app's glass and highlights are 26's, not 27's.
             if let g = generation ?? SimRuntime.generation(ofPath: url.path) { doc.generation = g }
@@ -1479,17 +1476,19 @@ final class Store: ObservableObject {
         alert.buttons.first { $0.title == title }?.performClick(nil)
     }
 
-    /// Asks which of a catalog's icons to import (an app's alternate icons, or a catalog of several).
-    private static func pickStack(_ names: [String], preferred: String?, app: String) -> String? {
+    /// Asks which of an app's icons to import, with a picture of each: names alone (Custom-Icon-003) say little.
+    private static func pickIcon(_ icons: [IconImport.AppIcon], preferred: IconImport.AppIcon?, from source: IconImport.Source) throws -> IconImport.AppIcon? {
+        let catalog = try source.catalog.map { try GRCatalog(url: $0) }
+        let picker = IconPicker(icons.map { icon in
+            (icon.name, IconImport.picture(of: icon, from: source, catalog: catalog, pixels: 192))
+        }, selected: icons.firstIndex { $0.name == preferred?.name } ?? 0)
         let alert = NSAlert()
-        alert.messageText = "Which icon from “\(app)”?"
-        let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 260, height: 26))
-        popup.addItems(withTitles: names)
-        if let p = preferred, let i = names.firstIndex(of: p) { popup.selectItem(at: i) }
-        alert.accessoryView = popup
+        alert.messageText = "Which icon from “\(source.title)”?"
+        alert.accessoryView = picker
         alert.addButton(withTitle: "Import")
         alert.addButton(withTitle: "Cancel")
-        return alert.runModal() == .alertFirstButtonReturn ? popup.titleOfSelectedItem : nil
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        return icons[picker.selected]
     }
 
     private var replacing = false

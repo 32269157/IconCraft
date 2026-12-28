@@ -70,6 +70,8 @@
 - (long)colorSpaceID;
 - (BOOL)isFlippable;
 - (long)themeDirection;
+- (long)themeAppearance;
+- (void)enumerateNamedLookupsUsingBlock:(void (^)(id lookup, BOOL *stop))block;
 @end
 
 typedef void (*SVGWrite)(void *document, CFMutableDataRef data, CFDictionaryRef options);
@@ -648,22 +650,55 @@ NSDictionary *GRStackDictionary(id stack) {
     return out;
 }
 
-- (nullable CGImageRef)flatIcon:(NSString *)name {
-    CGImageRef best = NULL;
-    // iOS catalogs tag their prebuilt renditions with an idiom (1 phone, 2 pad; measured on the iOS 26.5 runtime): the
-    // lookup without one finds nothing there. Light (no appearance) first.
+/// The largest prebuilt rendition of an icon set, looked up by idiom. iOS catalogs tag theirs with one (1 phone, 2 pad;
+/// measured on the iOS 26.5 runtime): the lookup without one finds nothing there. An icon set with an image per size
+/// keeps its 1024 px one under the marketing idiom (6) alone: without it X's icon came in at 180 px.
+- (CGImageRef)largestIcon:(NSString *)name appearance:(nullable NSString *)appearance CF_RETURNS_RETAINED {
     SEL withIdiom = @selector(iconImageWithName:scaleFactor:deviceIdiom:deviceSubtype:displayGamut:layoutDirection:sizeClassHorizontal:sizeClassVertical:desiredSize:appearanceName:);
-    if ([_catalog respondsToSelector:withIdiom]) {
-        for (NSNumber *idiom in @[@0, @1, @2, @3, @5, @7, @8]) {
-            for (NSNumber *scale in @[@1, @2, @3]) {   // a 60 pt icon's largest is its 3× rendition
-                id image = [_catalog iconImageWithName:name scaleFactor:scale.doubleValue deviceIdiom:idiom.longValue deviceSubtype:0 displayGamut:0
-                                       layoutDirection:0 sizeClassHorizontal:0 sizeClassVertical:0 desiredSize:CGSizeMake(1024, 1024) appearanceName:nil];
-                CGImageRef cg = [image respondsToSelector:@selector(image)] ? [image image] : NULL;
-                if (cg && (!best || CGImageGetWidth(cg) > CGImageGetWidth(best))) best = cg;
+    if (![_catalog respondsToSelector:withIdiom]) return NULL;
+    CGImageRef best = NULL;
+    for (NSNumber *idiom in @[@0, @1, @2, @3, @5, @7, @8, @6]) {
+        for (NSNumber *scale in @[@1, @2, @3]) {   // a 60 pt icon's largest is its 3× rendition
+            id image = [_catalog iconImageWithName:name scaleFactor:scale.doubleValue deviceIdiom:idiom.longValue deviceSubtype:0 displayGamut:0
+                                   layoutDirection:0 sizeClassHorizontal:0 sizeClassVertical:0 desiredSize:CGSizeMake(1024, 1024) appearanceName:appearance];
+            CGImageRef cg = [image respondsToSelector:@selector(image)] ? [image image] : NULL;
+            if (!cg || (best && CGImageGetWidth(cg) <= CGImageGetWidth(best))) continue;
+            if (appearance) {   // the lookup falls back to the image for any appearance (0)
+                id key = [image respondsToSelector:@selector(renditionKey)] ? [image renditionKey] : nil;
+                if (![key respondsToSelector:@selector(themeAppearance)] || [key themeAppearance] == 0) continue;
             }
-            if (best && CGImageGetWidth(best) >= 1024) break;
+            CGImageRetain(cg);   // (its lookup may go with this turn's autorelease pool)
+            CGImageRelease(best);
+            best = cg;
         }
+        if (best && CGImageGetWidth(best) >= 1024) break;
     }
+    return best;
+}
+
+- (nullable CGImageRef)darkFlatIcon:(NSString *)name {
+    for (NSString *a in @[@"UIAppearanceDark", @"NSAppearanceNameDarkAqua"]) {
+        if (![self.appearanceNames containsObject:a]) continue;
+        CGImageRef image = [self largestIcon:name appearance:a];
+        if (image) return image;
+    }
+    return NULL;
+}
+
+- (NSArray<NSString *> *)flatIconNames {
+    if (![_catalog respondsToSelector:@selector(enumerateNamedLookupsUsingBlock:)]) return @[];
+    Class set = NSClassFromString(@"CUINamedMultisizeImageSet");
+    NSMutableSet<NSString *> *names = [NSMutableSet set];
+    [_catalog enumerateNamedLookupsUsingBlock:^(id lookup, BOOL *stop) {
+        if (set && [lookup isKindOfClass:set] && [lookup name]) [names addObject:[lookup name]];
+    }];
+    return [names.allObjects sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
+}
+
+- (nullable CGImageRef)flatIcon:(NSString *)name {
+    CGImageRef sized = [self largestIcon:name appearance:nil];   // Light (no appearance)
+    if (sized) return sized;
+    CGImageRef best = NULL;
     if (!best && [_catalog respondsToSelector:@selector(iconImageWithName:scaleFactor:displayGamut:layoutDirection:desiredSize:)]) {
         for (NSNumber *scale in @[@1, @2, @3]) {
             id image = [_catalog iconImageWithName:name scaleFactor:scale.doubleValue displayGamut:0 layoutDirection:0 desiredSize:CGSizeMake(1024, 1024)];

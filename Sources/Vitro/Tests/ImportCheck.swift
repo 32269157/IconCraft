@@ -210,19 +210,21 @@ extension SelfTest {
             do {
                 let t = CFAbsoluteTimeGetCurrent()
                 let source = try IconImport.source(for: url)
-                let names = try IconImport.stackNames(source.catalog)
-                let name = stack ?? source.iconName.flatMap { names.contains($0) ? $0 : nil } ?? names.first ?? source.iconName ?? "AppIcon"
+                let icons = try IconImport.icons(of: source)
+                guard let icon = icons.first(where: { $0.name == stack }) ?? IconImport.ownIcon(icons, of: source) ?? icons.first else {
+                    throw IconImport.Failure.noIcon(source.title)
+                }
+                let name = icon.name
                 let mac = source.mac
                 let kind = url.pathExtension == "car" ? "car" : url.pathExtension == "ipa" ? "ipa" : mac ? "macOS" : source.watch ? "watchOS" : "iOS"
                 let title = kind + " " + (stack ?? source.title)
-                let result = try IconImport.makeIcon(catalog: source.catalog, name: name, title: title,
-                                                     in: dir.appendingPathComponent("work"), iconFile: source.iconFile, watch: source.watch)
+                let result = try IconImport.makeIcon(icon, from: source, title: title, in: dir.appendingPathComponent("work"))
                 let doc = try IconFile.read(result.url)
                 let saved = dir.appendingPathComponent(IconImport.safe(title) + ".icon")
                 try? fm.removeItem(at: saved)
                 try IconFile.write(doc, to: saved)
                 let ms = (CFAbsoluteTimeGetCurrent() - t) * 1000
-                var line = String(format: "%@ (%@ of %d stacks): %d groups, %d layers, %.0f ms", title, name, names.count, doc.groups.count,
+                var line = String(format: "%@ (%@ of %d icons): %d groups, %d layers, %.0f ms", title, name, icons.count, doc.groups.count,
                                   doc.groups.reduce(0) { $0 + $1.layers.count }, ms)
                 for rendition in renditions {
                     let out = dir.appendingPathComponent("renders/\(IconImport.safe(title))-\(rendition).png")
