@@ -137,7 +137,7 @@ import GlassRenderer
 
     /// `--name value`, `--flag`, `-o value` and the rest in order. What each command takes is in `CLI.accepted`.
     struct Options {
-        static let flags: Set<String> = ["json", "plain", "rtl", "overview", "icns", "force", "list", "subfolders", "mac-shadow",
+        static let flags: Set<String> = ["json", "plain", "rtl", "overview", "icns", "force", "list", "flat", "subfolders", "mac-shadow",
                                          "month", "black", "red", "second-hand", "in-place", "help", "strict", "keep", "dry-run", "pixelmator", "maps", "raw", "keep-reference", "bake", "unlink",
                                          "no-shape", "no-rim-highlights", "no-rim-edges", "vector", "link", "front", "back", "forward", "backward", "together", "each", "only-edge", "weave", "reset", "keep-center", "longest-side"]
         var positional: [String] = []
@@ -626,9 +626,11 @@ import GlassRenderer
                 result = try IconImport.makeIcon(catalog: URL(fileURLWithPath: catalog), name: stack, title: app.name, in: folder)
             } else {
                 let source = try IconImport.source(for: URL(fileURLWithPath: app.path))
-                let names = try IconImport.stackNames(source.catalog)
-                let n = source.iconName.flatMap { names.contains($0) ? $0 : nil } ?? names.first ?? source.iconName ?? "AppIcon"
-                result = try IconImport.makeIcon(catalog: source.catalog, name: n, title: app.name, in: folder, iconFile: source.iconFile, watch: source.watch)
+                let icons = try IconImport.icons(of: source)
+                guard let icon = IconImport.ownIcon(icons, of: source) ?? icons.first else { throw IconImport.Failure.noIcon(app.name) }
+                let generation = SimRuntime.generation(major: Int(runtime.version.split(separator: ".").first ?? "") ?? 27)
+                let glass = o.flag("flat") ? nil : IconImport.autoGlass(icon, from: source, generation: generation)
+                result = try IconImport.makeIcon(icon, from: source, title: app.name, in: folder, glass: glass)
             }
             made = (result.url, app.name, result.notes + ["The iOS \(runtime.version) system draws this icon in generation \(SimRuntime.generation(major: Int(runtime.version.split(separator: ".").first ?? "") ?? 27))."])
         case "calendar":
@@ -690,7 +692,8 @@ import GlassRenderer
                 throw IconImport.Failure.noIcon(source.title)
             }
             let title = stack.map { source.title + " " + $0 } ?? source.title
-            let result = try IconImport.makeIcon(icon, from: source, title: title, in: folder)
+            let glass = o.flag("flat") ? nil : IconImport.autoGlass(icon, from: source, generation: SimRuntime.generation(ofPath: url.path) ?? 27)
+            let result = try IconImport.makeIcon(icon, from: source, title: title, in: folder, glass: glass)
             made = (result.url, title, result.notes)
         }
         guard let made else { return }
@@ -1736,15 +1739,16 @@ enum Help {
               the highlights and checks the result when found.
             """
         case "import": return """
-            vitro import PATH.app|PATH.ipa|Assets.car [-o out.icon] [--stack NAME] [--list] [--force]
+            vitro import PATH.app|PATH.ipa|Assets.car [-o out.icon] [--stack NAME] [--flat] [--list] [--force]
             vitro import NAME                          an app on this Mac by name (Maps, Xcode…); --list to search
             vitro import graphic NAME [--list]          the system's graphic icons (System Settings panes, types…)
-            vitro import simulator NAME [--runtime 26.5] [--list]
+            vitro import simulator NAME [--runtime 26.5] [--flat] [--list]
             vitro import calendar [--date YYYY-MM-DD] [--month] [--language ja] [--black|--red]
             vitro import clock [--time HH:MM[:SS]] [--second-hand] [--numerals latin|arabic|devanagari]
               Writes an .icon (default: the title in the current folder). An app's --list has its alternate icons too;
-              --stack takes one of them by name. A flat icon comes in as a single image. Imported icons are for study
-              and reference: they belong to their owners.
+              --stack takes one of them by name. A flat icon gets the Liquid Glass its system gives it, cut out into one
+              layer; --flat, and an icon the system keeps flat, give a single image. Imported icons are for study and
+              reference: they belong to their owners.
             """
         case "info": return """
             vitro info X.icon [--json]

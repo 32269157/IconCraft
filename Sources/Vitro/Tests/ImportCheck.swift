@@ -218,7 +218,8 @@ extension SelfTest {
                 let mac = source.mac
                 let kind = url.pathExtension == "car" ? "car" : url.pathExtension == "ipa" ? "ipa" : mac ? "macOS" : source.watch ? "watchOS" : "iOS"
                 let title = kind + " " + (stack ?? source.title)
-                let result = try IconImport.makeIcon(icon, from: source, title: title, in: dir.appendingPathComponent("work"))
+                let result = try IconImport.makeIcon(icon, from: source, title: title, in: dir.appendingPathComponent("work"),
+                                                     glass: arguments.contains("--flat") ? nil : IconImport.autoGlass(icon, from: source))
                 let doc = try IconFile.read(result.url)
                 let saved = dir.appendingPathComponent(IconImport.safe(title) + ".icon")
                 try? fm.removeItem(at: saved)

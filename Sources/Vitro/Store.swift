@@ -1410,18 +1410,19 @@ final class Store: ObservableObject {
         do {
             let source = try IconImport.source(for: url)
             let icons = try IconImport.icons(of: source)
-            var icon = IconImport.ownIcon(icons, of: source)
-            if icons.count > 1 {
-                guard let picked = try Self.pickIcon(icons, preferred: icon, from: source) else { return }
-                icon = picked
+            // Drawn as its system draws it: an iOS 26 app's glass and highlights are 26's, not 27's.
+            let generation = generation ?? SimRuntime.generation(ofPath: url.path)
+            guard var icon = IconImport.ownIcon(icons, of: source) ?? icons.first else { throw IconImport.Failure.noIcon(source.title) }
+            var glass = IconImport.autoGlass(icon, from: source, generation: generation ?? 27)
+            if icons.count > 1 || glass != nil {   // (one icon that is layered or stays flat leaves nothing to ask)
+                guard let picked = try Self.pickIcon(icons, preferred: icon, glass: glass, from: source, generation: generation ?? 27) else { return }
+                (icon, glass) = picked
             }
-            guard let icon else { throw IconImport.Failure.noIcon(source.title) }
             let folder = IconImport.tempFolder.appendingPathComponent(UUID().uuidString)
             let title = icons.count <= 1 || icon.name == source.iconName ? source.title : source.title + " " + icon.name
-            let result = try IconImport.makeIcon(icon, from: source, title: title, in: folder)
+            let result = try IconImport.makeIcon(icon, from: source, title: title, in: folder, glass: glass)
             var doc = try IconFile.read(result.url)
-            // Drawn as its system draws it: an iOS 26 app's glass and highlights are 26's, not 27's.
-            if let g = generation ?? SimRuntime.generation(ofPath: url.path) { doc.generation = g }
+            if let generation { doc.generation = generation }
             guard replaceWithImport(doc, title: title) else { return }
             if !result.notes.isEmpty {
                 let alert = NSAlert()
@@ -1476,19 +1477,26 @@ final class Store: ObservableObject {
         alert.buttons.first { $0.title == title }?.performClick(nil)
     }
 
-    /// Asks which of an app's icons to import, with a picture of each: names alone (Custom-Icon-003) say little.
-    private static func pickIcon(_ icons: [IconImport.AppIcon], preferred: IconImport.AppIcon?, from source: IconImport.Source) throws -> IconImport.AppIcon? {
+    /// Asks which of an app's icons to import, with a picture of each (names alone, like Custom-Icon-003, say little), and
+    /// whether a flat one gets its system's Liquid Glass. `glass`: the preferred icon's.
+    private static func pickIcon(_ icons: [IconImport.AppIcon], preferred: IconImport.AppIcon, glass: GRAutoGlass?, from source: IconImport.Source,
+                                 generation: Int) throws -> (IconImport.AppIcon, GRAutoGlass?)? {
         let catalog = try source.catalog.map { try GRCatalog(url: $0) }
+        let first = icons.firstIndex { $0.name == preferred.name } ?? 0
+        var glasses = [first: glass]   // made when an icon is chosen: an app may have dozens
         let picker = IconPicker(icons.map { icon in
-            (icon.name, IconImport.picture(of: icon, from: source, catalog: catalog, pixels: 192))
-        }, selected: icons.firstIndex { $0.name == preferred?.name } ?? 0)
+            (icon.name, IconImport.picture(of: icon, from: source, catalog: catalog, pixels: 192), icon.kind != .layered)
+        }, selected: first, system: IconImport.glassSystemName(for: icons, of: source, catalog: catalog)) { i in
+            if glasses[i] == nil { glasses[i] = .some(IconImport.autoGlass(icons[i], from: source, catalog: catalog, generation: generation)) }
+            return (glasses[i] ?? nil).flatMap { IconImport.picture(of: $0, from: source, pixels: 192) }
+        }
         let alert = NSAlert()
-        alert.messageText = "Which icon from “\(source.title)”?"
+        alert.messageText = icons.count > 1 ? "Which icon from “\(source.title)”?" : "Import the icon from “\(source.title)”?"
         alert.accessoryView = picker
         alert.addButton(withTitle: "Import")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        return icons[picker.selected]
+        return (icons[picker.selected], picker.wantsGlass ? glasses[picker.selected] ?? nil : nil)
     }
 
     private var replacing = false

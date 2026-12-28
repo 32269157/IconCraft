@@ -3,6 +3,7 @@
 // Tested with IconRendering-120 / macOS 27; check +loadProblem after every system update.
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import "GRAutoGlass.h"
 #import "GRCatalog.h"
 #import "GRGraphicIcon.h"
 

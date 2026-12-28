@@ -198,12 +198,70 @@ enum IconImport {
         icons.first { $0.name == source.iconName } ?? (icons.count == 1 ? icons[0] : nil)
     }
 
-    /// Writes `icon`, one of `source`'s, as `folder/title.icon`.
-    static func makeIcon(_ icon: AppIcon, from source: Source, title: String, in folder: URL) throws -> Result {
+    /// The Liquid Glass the icon's own system gives it when it is flat; nil for a layered icon and for one the system keeps
+    /// flat. `generation`: the design generation of that system, 26 or 27.
+    static func autoGlass(_ icon: AppIcon, from source: Source, catalog: GRCatalog? = nil, generation: Int = 27) -> GRAutoGlass? {
+        var image: CGImage?, dark: CGImage?, tinted: CGImage?
+        switch icon.kind {
+        case .layered: return nil
+        case .file(let url): image = largestImage(url)
+        case .flat:
+            guard let catalog = catalog ?? source.catalog.flatMap({ try? GRCatalog(url: $0) }) else { return nil }
+            image = catalog.flatIcon(icon.name)
+            dark = catalog.darkFlatIcon(icon.name)
+            tinted = catalog.tintedFlatIcon(icon.name)
+        }
+        guard let image else { return nil }
+        return GRAutoGlass(image: image, dark: dark, tinted: tinted, system: glassSystem(of: source, image: image), generation: generation)
+    }
+
+    /// Whose rules apply. A catalog by itself doesn't say: a Mac's icon has margins, an iPhone's fills its square.
+    static func glassSystem(of source: Source, image: CGImage) -> GRAutoGlassSystem {
+        if source.watch { return .watch }
+        return source.mac || (source.bareCatalog && cornerIsClear(image)) ? .mac : .phone
+    }
+
+    /// That system's name; nil when none of `icons` is flat.
+    static func glassSystemName(for icons: [AppIcon], of source: Source, catalog: GRCatalog?) -> String? {
+        guard let flat = icons.first(where: { $0.kind != .layered }) else { return nil }
+        if source.watch { return "watchOS" }
+        // (Only a catalog by itself needs its picture looked at, and its icons are all in it.)
+        let image = source.bareCatalog ? catalog?.flatIcon(flat.name) : nil
+        return source.mac || image.map { glassSystem(of: source, image: $0) == .mac } == true ? "macOS" : "iOS"
+    }
+
+    private static func cornerIsClear(_ image: CGImage) -> Bool {
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let ctx = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        ctx?.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return pixel[3] < 128
+    }
+
+    /// Writes `icon`, one of `source`'s, as `folder/title.icon`; `glass` (autoGlass) is its flat artwork as layers.
+    static func makeIcon(_ icon: AppIcon, from source: Source, title: String, in folder: URL, glass: GRAutoGlass? = nil) throws -> Result {
+        if let glass { return try makeIcon(glass, title: title, in: folder, watch: source.watch) }
         if case .file(let picture) = icon.kind {
             return try makeIcon(catalog: nil, name: icon.name, title: title, in: folder, iconFile: picture, watch: source.watch)
         }
         return try makeIcon(catalog: source.catalog, name: icon.name, title: title, in: folder, iconFile: source.iconFile, watch: source.watch)
+    }
+
+    private static func makeIcon(_ glass: GRAutoGlass, title: String, in folder: URL, watch: Bool) throws -> Result {
+        let stacks = ["light", "dark", "tinted"].compactMap { v in (glass.stacks[v] as? [String: Any]).map { (variant: v, stack: $0) } }
+        var result = try writeIcon(stacks: stacks, to: folder.appendingPathComponent(safe(title) + ".icon"), watch: watch)
+        var note = "This icon wasn’t made with Icon Composer. Its artwork was cut out into one Liquid Glass layer, as the system does."
+        let groups = stacks.first?.stack["groups"] as? [[String: Any]]
+        if let raw = (groups?.last?["layers"] as? [[String: Any]])?.first?["image"], CFGetTypeID(raw as CFTypeRef) == CGImage.typeID {
+            note += sizeNote(raw as! CGImage)
+        }
+        result.notes.append(note)
+        return result
+    }
+
+    /// What to say of a flat icon that is smaller than the canvas.
+    private static func sizeNote(_ image: CGImage) -> String {
+        max(image.width, image.height) < Int(IconFile.canvas) ? " The largest size the app has is \(image.width) × \(image.height) pixels." : ""
     }
 
     /// A small picture of `icon` to choose it by, in the shape its system gives it.
@@ -227,6 +285,11 @@ enum IconImport {
         }
         ctx.draw(image, in: rect)
         return ctx.makeImage()
+    }
+
+    /// The same for a flat icon with its system's glass.
+    static func picture(of glass: GRAutoGlass, from source: Source, pixels: Int) -> CGImage? {
+        glass.render(.light, pixels: CGFloat(pixels), deviceClass: source.watch ? Platform.watch.deviceClass : 0)
     }
 
     /// CFBundleIconName, or the primary icon's name under CFBundleIcons (iOS).
@@ -405,9 +468,9 @@ enum IconImport {
         if stacks.isEmpty {
             guard let image = catalog?.flatIcon(name) ?? iconFile.flatMap(largestImage) else { throw Failure.noIcon(title) }
             let dark = catalog?.darkFlatIcon(name)
-            root = try flatIcon(image, dark: dark, assets: assets)
+            root = try flatIcon(image, dark: dark, canvas: watch ? SceneDocument.watchCanvas : IconFile.canvas, assets: assets)
             var note = "This icon wasn’t made with Icon Composer. It was imported as a single image" + (dark == nil ? "." : ", with another for Dark.")
-            if max(image.width, image.height) < Int(IconFile.canvas) { note += " The largest size the app has is \(image.width) × \(image.height) pixels." }
+            note += sizeNote(image)
             result.notes.append(note)
         } else {
             var builder = Builder(assets: assets, stacks: stacks)
@@ -433,23 +496,24 @@ enum IconImport {
     }
 
     /// Writes `stacks` (variant → a stack in GRCatalog's format; the first is the base) as `out`, a new .icon.
-    static func writeIcon(stacks: [(variant: String, stack: [String: Any])], to out: URL) throws -> Result {
+    static func writeIcon(stacks: [(variant: String, stack: [String: Any])], to out: URL, watch: Bool = false) throws -> Result {
         let fm = FileManager.default
         try? fm.removeItem(at: out)
         let assets = out.appendingPathComponent("Assets")
         try fm.createDirectory(at: assets, withIntermediateDirectories: true)
         var builder = Builder(assets: assets, stacks: stacks)
-        let root = try builder.build()
+        var root = try builder.build()
+        if watch { root["supported-platforms"] = ["circles": ["watchOS"]] }
         let data = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         try data.write(to: out.appendingPathComponent("icon.json"))
         return Result(url: out, notes: builder.notes)
     }
 
     /// An icon from one picture filling the canvas (and another in Dark), with Icon Composer's effects off.
-    private static func flatIcon(_ image: CGImage, dark: CGImage?, assets: URL) throws -> [String: Any] {
+    private static func flatIcon(_ image: CGImage, dark: CGImage?, canvas: Double, assets: URL) throws -> [String: Any] {
         func write(_ image: CGImage, _ name: String) throws -> [String: Any] {
             guard Rasterizer.writePNG(image, to: assets.appendingPathComponent(name)) else { throw CocoaError(.fileWriteUnknown) }
-            return ["scale": round5(IconFile.canvas / Double(image.width)), "translation-in-points": [0, 0]]
+            return ["scale": round5(canvas / Double(image.width)), "translation-in-points": [0, 0]]
         }
         func perAppearance(_ light: Any, _ dark: Any) -> [[String: Any]] { [["value": light], ["appearance": "dark", "value": dark]] }
         var layer: [String: Any] = ["name": "Icon", "glass": false]
@@ -495,6 +559,12 @@ enum IconImport {
                 backgrounds[v] = (s["background"] as? [String: Any]).map { fillJSON($0, root: true) } ?? "automatic"
             }
             put(&root, "fill", backgrounds)
+            // One "fill" for all appearances turns System Dark in Dark: a background that stays has to be named there.
+            if base != "dark", let dark = backgrounds["dark"], !(dark is String), IconImport.same(dark, backgrounds[base]!) {
+                let others = (root["fill-specializations"] as? [[String: Any]])?.dropFirst() ?? []
+                root["fill"] = nil
+                root["fill-specializations"] = [["value": dark], ["appearance": "dark", "value": dark]] + others
+            }
 
             // Groups, then each group's layers, matched across appearances by name (top to bottom in icon.json).
             let groupLists = stacks.map { ($0.variant, $0.stack["groups"] as? [[String: Any]] ?? []) }
@@ -561,12 +631,18 @@ enum IconImport {
         private mutating func layerJSON(_ slot: [String: [String: Any]], canvas: CGSize) throws -> [String: Any] {
             let any = stacks.compactMap { slot[$0.variant] }.first!
             let assetName = any["name"] as? String ?? "Layer"
-            let file = try asset(any)
             let short = URL(fileURLWithPath: assetName).lastPathComponent
-            var o: [String: Any] = ["name": short, "image-name": file.lastPathComponent]
-            let natural = Rasterizer.naturalSize(path: file.path) ?? CGSize(width: 1024, height: 1024)
+            var o: [String: Any] = ["name": short]
+            // A compiled layer's artwork is one asset in every appearance; GRAutoGlass's has a picture for each.
+            var files: [String: URL] = [:]
+            for s in stacks where files.isEmpty || any["artwork"] != nil { files[s.variant] = try asset(slot[s.variant] ?? any) }
+            put(&o, "image-name", files.mapValues(\.lastPathComponent))
+            let naturals = files.mapValues { Rasterizer.naturalSize(path: $0.path) ?? CGSize(width: 1024, height: 1024) }
             func each(_ f: ([String: Any]) -> Any) -> [String: Any] {
-                Dictionary(uniqueKeysWithValues: stacks.map { s in (s.variant, f(slot[s.variant] ?? any)) })
+                eachVariant { f($1) }
+            }
+            func eachVariant(_ f: (String, [String: Any]) -> Any) -> [String: Any] {
+                Dictionary(uniqueKeysWithValues: stacks.map { s in (s.variant, f(s.variant, slot[s.variant] ?? any)) })
             }
             let hidden = Dictionary(uniqueKeysWithValues: stacks.map { ($0.variant, slot[$0.variant] == nil) })
             if stacks.contains(where: { slot[$0.variant]?["hiddenEverywhere"] as? Bool == true }) {
@@ -584,7 +660,8 @@ enum IconImport {
             // No fill is the artwork's own colours. Beside another appearance's fill that is "none": an "automatic" in
             // Dark or Mono draws Default's fill (`Styled.drawnVariant`).
             if fills.values.contains(where: { $0 as? String != "automatic" }) { put(&o, "fill", fills.mapValues { $0 as? String == "automatic" ? "none" : $0 }) }
-            put(&o, "position", each { l -> Any in
+            put(&o, "position", eachVariant { v, l -> Any in
+                let natural = naturals[v] ?? naturals[base]!
                 let f = l["frame"] as? [Double] ?? [0, 0, natural.width, natural.height]
                 let p = IconImport.place(frame: CGRect(x: f[0], y: f[1], width: f[2], height: f[3]), natural: natural, canvas: canvas)
                 return ["scale": p.scale, "translation-in-points": [p.x, p.y]]
@@ -594,7 +671,7 @@ enum IconImport {
 
         /// The layer's artwork in Assets (each asset once; a name used for two different pictures gets a number).
         private mutating func asset(_ l: [String: Any]) throws -> URL {
-            let name = l["name"] as? String ?? "Layer"
+            let name = l["artwork"] as? String ?? l["name"] as? String ?? "Layer"
             let data: Data, ext: String
             if let svg = l["svg"] as? Data {
                 // A vector compiled as Display P3 (CoreUI colour space 3) has its colours drawn as P3 values, but CoreSVG
@@ -613,6 +690,7 @@ enum IconImport {
                 data = Data(IconFile.emptySVG.utf8); ext = "svg"
                 notes.append("“\(URL(fileURLWithPath: name).lastPathComponent)” had no artwork Vitro could read; it is an empty layer.")
             }
+            if l["artwork"] != nil, let same = written.values.first(where: { $0.data == data }) { return assets.appendingPathComponent(same.file) }
             if let w = written[name], w.data == data { return assets.appendingPathComponent(w.file) }
             let base = IconImport.safe(URL(fileURLWithPath: name).lastPathComponent)
             var file = base + "." + ext, i = 2

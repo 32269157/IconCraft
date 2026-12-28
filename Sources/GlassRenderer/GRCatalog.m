@@ -429,11 +429,6 @@ static NSData *GRFaithfulSVG(void *document, NSData *written, BOOL p3) {
 - (nullable CGImageRef)renderStack:(NSString *)name appearance:(GRGraphicAppearance)look pixels:(CGFloat)pixels
                        deviceClass:(NSInteger)deviceClass generation:(NSInteger)generation {
     BOOL dark = GRAppearanceIsDark(look), clear = GRAppearanceIsMono(look);
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ dlopen("/System/Library/PrivateFrameworks/IconRendering.framework/IconRendering", RTLD_NOW); });
-    Class descriptorClass = NSClassFromString(@"ICRFinalizationDescriptor"), configClass = NSClassFromString(@"ICRGlobalConfiguration"),
-          modes = NSClassFromString(@"ICRRenderingMode");
-    if (!descriptorClass || !configClass || !modes) return NULL;
     NSArray *names = self.appearanceNames;
     NSString *appearance = nil;
     if (clear && [names containsObject:@"ISAppearanceTintable"]) appearance = @"ISAppearanceTintable";
@@ -442,30 +437,7 @@ static NSData *GRFaithfulSVG(void *document, NSData *written, BOOL p3) {
     }
     id stack = [self stackObject:name appearance:appearance ?: (dark ? @"NSAppearanceNameDarkAqua" : @"NSAppearanceNameAqua")];
     if (!stack && dark) stack = [self stackObject:name appearance:[names containsObject:@"UIAppearanceLight"] ? @"UIAppearanceLight" : @"NSAppearanceNameAqua"];
-    if (![stack respondsToSelector:@selector(finalizedIconWithDescriptor:error:)]) return NULL;
-    id mode = clear ? [modes clear] : [modes color];
-    if (GRAppearanceIsTinted(look)) {   // the tint's Display P3 components, as Icon Composer passes them (GRRenderer)
-        CGColorRef tint = [GRGraphicIcon tintColor] ?: CGColorGetConstantColor(kCGColorWhite);
-        CGColorSpaceRef p3 = CGColorSpaceCreateWithName(kCGColorSpaceDisplayP3);
-        CGColorRef c = CGColorCreateCopyByMatchingToColorSpace(p3, kCGRenderingIntentDefault, tint, NULL);
-        CGColorSpaceRelease(p3);
-        const CGFloat *k = c ? CGColorGetComponents(c) : NULL;
-        if (k) mode = [modes tintWithRed:k[0] green:k[1] blue:k[2] alpha:k[3]];
-        if (c) CGColorRelease(c);
-    }
-    id descriptor = [[descriptorClass alloc] initWithSize:CGSizeMake(pixels, pixels) scale:1 deviceClass:deviceClass
-                                               appearance:dark ? 1 : 0 renderingMode:mode];
-    [descriptor setDesignGeneration:generation == 26 ? 1 : 2];   // the descriptor's 1 and 2 (see GRRenderer)
-    NSError *error = nil;
-    id finalized = [stack finalizedIconWithDescriptor:descriptor error:&error];
-    if (!finalized) return NULL;
-    id configuration = [[configClass alloc] init];
-    [configuration setCanvasSize:CGSizeMake(pixels, pixels)];
-    [configuration setEffectsAreEnabled:YES];
-    [configuration setChicletDropShadow:@NO];      // otherwise the plate is drawn inset, with a shadow around it
-    [configuration setRelativeIconInset:@0];
-    CGImageRef image = [finalized renderedIconWithConfiguration:configuration];   // +0
-    return image ? CGImageRetain(image) : NULL;
+    return GRRenderStack(stack, look, pixels, deviceClass, generation);
 }
 
 - (NSArray<NSString *> *)iconStackNames {
@@ -578,6 +550,39 @@ static NSDictionary *fillOf(id object) {
     return out;
 }
 
+CGImageRef GRRenderStack(id stack, GRGraphicAppearance look, CGFloat pixels, NSInteger deviceClass, NSInteger generation) {
+    BOOL dark = GRAppearanceIsDark(look), clear = GRAppearanceIsMono(look);
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ dlopen("/System/Library/PrivateFrameworks/IconRendering.framework/IconRendering", RTLD_NOW); });
+    Class descriptorClass = NSClassFromString(@"ICRFinalizationDescriptor"), configClass = NSClassFromString(@"ICRGlobalConfiguration"),
+          modes = NSClassFromString(@"ICRRenderingMode");
+    if (!descriptorClass || !configClass || !modes) return NULL;
+    if (![stack respondsToSelector:@selector(finalizedIconWithDescriptor:error:)]) return NULL;
+    id mode = clear ? [modes clear] : [modes color];
+    if (GRAppearanceIsTinted(look)) {   // the tint's Display P3 components, as Icon Composer passes them (GRRenderer)
+        CGColorRef tint = [GRGraphicIcon tintColor] ?: CGColorGetConstantColor(kCGColorWhite);
+        CGColorSpaceRef p3 = CGColorSpaceCreateWithName(kCGColorSpaceDisplayP3);
+        CGColorRef c = CGColorCreateCopyByMatchingToColorSpace(p3, kCGRenderingIntentDefault, tint, NULL);
+        CGColorSpaceRelease(p3);
+        const CGFloat *k = c ? CGColorGetComponents(c) : NULL;
+        if (k) mode = [modes tintWithRed:k[0] green:k[1] blue:k[2] alpha:k[3]];
+        if (c) CGColorRelease(c);
+    }
+    id descriptor = [[descriptorClass alloc] initWithSize:CGSizeMake(pixels, pixels) scale:1 deviceClass:deviceClass
+                                               appearance:dark ? 1 : 0 renderingMode:mode];
+    [descriptor setDesignGeneration:generation == 26 ? 1 : 2];   // the descriptor's 1 and 2 (see GRRenderer)
+    NSError *error = nil;
+    id finalized = [stack finalizedIconWithDescriptor:descriptor error:&error];
+    if (!finalized) return NULL;
+    id configuration = [[configClass alloc] init];
+    [configuration setCanvasSize:CGSizeMake(pixels, pixels)];
+    [configuration setEffectsAreEnabled:YES];
+    [configuration setChicletDropShadow:@NO];      // otherwise the plate is drawn inset, with a shadow around it
+    [configuration setRelativeIconInset:@0];
+    CGImageRef image = [finalized renderedIconWithConfiguration:configuration];   // +0
+    return image ? CGImageRetain(image) : NULL;
+}
+
 NSDictionary *GRStackDictionary(id stack) {
     NSMutableDictionary *out = [NSMutableDictionary dictionary];
     CGSize size = [stack respondsToSelector:@selector(size)] ? [stack size] : CGSizeMake(1024, 1024);
@@ -683,6 +688,10 @@ NSDictionary *GRStackDictionary(id stack) {
         if (image) return image;
     }
     return NULL;
+}
+
+- (nullable CGImageRef)tintedFlatIcon:(NSString *)name {
+    return [self.appearanceNames containsObject:@"ISAppearanceTintable"] ? [self largestIcon:name appearance:@"ISAppearanceTintable"] : NULL;
 }
 
 - (NSArray<NSString *> *)flatIconNames {

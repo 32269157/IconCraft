@@ -33,8 +33,9 @@ iOS 27 and macOS 27 on one canvas, then the Refraction view. -->
   glass, or with the system materials of macOS 27 and installed iOS simulator
   runtimes, without starting Simulator.
 - **Look inside icons.** Open app icons from your Mac or an iOS simulator as
-  layered documents, separate the layers in 3D, and overlay the glass’s
-  height, direction and refraction on the canvas.
+  layered documents; a flat icon comes with the Liquid Glass its system gives
+  it. Separate the layers in 3D, and overlay the glass’s height, direction and
+  refraction on the canvas.
 - **Export icon sets.** Export every appearance at every size, with .icns
   files and an overview, previewing small sizes pixel by pixel.
 - **Edit in Pixelmator Pro.** Split an appearance into blended layers, edit

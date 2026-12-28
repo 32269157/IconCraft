@@ -36,6 +36,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable CGImageRef)flatIcon:(NSString *)name CF_RETURNS_RETAINED;
 /// Its largest image for Dark; NULL when the catalog has none of its own.
 - (nullable CGImageRef)darkFlatIcon:(NSString *)name CF_RETURNS_RETAINED;
+/// Its largest image for Clear and Tinted, a grey one; NULL when the catalog has none of its own.
+- (nullable CGImageRef)tintedFlatIcon:(NSString *)name CF_RETURNS_RETAINED;
 /// Names of the icon sets in the catalog, sorted: an app's flat icons (its alternates too), document icons, and the flat
 /// copies actool makes of layered icons.
 - (NSArray<NSString *> *)flatIconNames;
@@ -57,6 +59,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// A CUINamedIconLayerStack as plain values, in the format of -iconStack:appearance:.
 NSDictionary *GRStackDictionary(id stack);
+
+/// A CUINamedIconLayerStack drawn by the system, as -renderStack:appearance:pixels:deviceClass:generation: draws a catalog's.
+CGImageRef _Nullable GRRenderStack(id _Nullable stack, GRGraphicAppearance appearance, CGFloat pixels, NSInteger deviceClass,
+                                   NSInteger generation) CF_RETURNS_RETAINED;
 
 /// Every colour an SVG paints shapes with, as Icon Composer reads them for Dark (IconComposerFoundation walks the
 /// document with CoreSVG): each shape's fill and stroke as CoreSVG resolves them (inherited from groups, `style`
