@@ -33,7 +33,7 @@ IconCraft 是一款 Mac app，用于设计 Liquid Glass app 图标，也用于�
 
 ## 快速上手
 
-1. 从[最新版本](https://github.com/jhao941/Vitro/releases/latest)页面下载磁盘映像。
+1. 从[最新版本](https://github.com/32269157/IconCraft/releases/latest)页面下载磁盘映像。
 2. 打开磁盘映像，把 IconCraft 拖到“应用程序”文件夹。
 3. 打开 IconCraft。
 
@@ -44,7 +44,7 @@ IconCraft 启动后显示一个空图标，和「文件 > 新建图标」新建�
 1. 克隆仓库：
 
    ```bash
-   git clone https://github.com/jhao941/Vitro.git
+   git clone https://github.com/32269157/IconCraft.git
    ```
 
 2. 在 IconCraft 文件夹中运行：

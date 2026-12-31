@@ -57,7 +57,7 @@ iOS 27 and macOS 27 on one canvas, then the Refraction view. -->
 ## Getting started
 
 1. Download the disk image from the
-   [latest release](https://github.com/jhao941/Vitro/releases/latest).
+   [latest release](https://github.com/32269157/IconCraft/releases/latest).
 2. Open it and drag IconCraft to the Applications folder.
 3. Open IconCraft.
 
@@ -70,7 +70,7 @@ icon, choose File > Open; to open the icon of an app, choose File > Import Icon.
 1. Clone the repository:
 
    ```bash
-   git clone https://github.com/jhao941/Vitro.git
+   git clone https://github.com/32269157/IconCraft.git
    ```
 
 2. In the IconCraft folder, run:
