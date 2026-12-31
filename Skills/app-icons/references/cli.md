@@ -1,12 +1,12 @@
-# The liuli command line
+# The iconcraft command line
 
-`liuli` runs Liuli's own executable without a window. It doesn't affect a running copy of Liuli. The command is at `Liuli.app/Contents/Resources/liuli`; SKILL.md names the installed path. To put it on the PATH:
+`iconcraft` runs IconCraft's own executable without a window. It doesn't affect a running copy of IconCraft. The command is at `IconCraft.app/Contents/Resources/iconcraft`; SKILL.md names the installed path. To put it on the PATH:
 
 ```sh
-ln -s /Applications/Liuli.app/Contents/Resources/liuli /usr/local/bin/liuli
+ln -s /Applications/IconCraft.app/Contents/Resources/iconcraft /usr/local/bin/iconcraft
 ```
 
-- `liuli help` lists the commands and `liuli help <command>` shows a command's options.
+- `iconcraft help` lists the commands and `iconcraft help <command>` shows a command's options.
 - Every command accepts `--json` and then prints one JSON object on standard output.
 - Exit status: 0 done, 1 problems found by check, verify or a failed bake, or an icon written without a missing image (`missingAssets` in the JSON), 2 usage error, 3 failure.
 - Options are checked before a command runs: one it does not take, a value given to a switch (`--plain=true`) or an argument too many exits 2, and nothing is written.
@@ -17,7 +17,7 @@ ln -s /Applications/Liuli.app/Contents/Resources/liuli /usr/local/bin/liuli
 
 | Command | Purpose | Common options |
 |---|---|---|
-| `new` | Creates an .icon from SVG and picture files, one `--group [NAME=]FILE[,FILE…]` per group, groups and layers top to bottom | `--background FILL`, `--platform ios,macos`, `--squares unique`, `--link` so layers follow their files, `--vector` for Liuli vector layers |
+| `new` | Creates an .icon from SVG and picture files, one `--group [NAME=]FILE[,FILE…]` per group, groups and layers top to bottom | `--background FILL`, `--platform ios,macos`, `--squares unique`, `--link` so layers follow their files, `--vector` for IconCraft vector layers |
 | `set` | Changes values of the icon, a group or a layer, named as in icon.json, for every appearance or one | `--group G`, `--layer L` (a name, or a number from the top), `KEY=VALUE…`, `--appearance dark` or `mono`, `--platform watchos` (or `ios`, `macos` where each has a design of its own; with `--unset`, also their values left in a shared icon), `--unset KEY`, `--list`, `--dry-run`; writes `X Edited.icon` (or `-o`, `--in-place`) |
 | `add` | Puts SVG and picture files into an icon as layers, top to bottom | `FILE…` with `--group G` or `--new-group NAME`, `--above X`, `--below X`, `--front`, `--back`, `--link`, `--vector` |
 | `remove` | Takes layers or groups out; lists what followed them | `--layer L`, `--group G` (both repeatable) |
@@ -37,24 +37,24 @@ ln -s /Applications/Liuli.app/Contents/Resources/liuli /usr/local/bin/liuli
 | `crossings` | Lists a group's crossings (`crossings=overlap`) or sets which stroke goes over | `--group G`, `--list`, `NUMBER=normal`, `flipped` or `merged`, `--weave`, `--reset` |
 | `render` | Draws the icon to PNG | `--appearance all --overview -o out/`, `--size 64`, `--platform watchos`, `--generation 26`, `--plain` for the system's rendering, `--rtl`, `--tint POS,STR`, `--no-shape` / `--no-rim-highlights` / `--no-rim-edges` for the frame |
 | `export iconset` | PNG files at every size, like Icon Composer's Export To ▸ Icon Set | `--sizes all --overview`, `--sizes mac` or `ios,300` (`full`, `all`, `mac`, `ios`, `watchos` and pixels), `--icns`, `--mac-shadow`, `--direction both`, the same frame options as `render` |
-| `export svg-layers` | Liuli's shape, text and vector layers as SVG files for Icon Composer | |
+| `export svg-layers` | IconCraft's shape, text and vector layers as SVG files for Icon Composer | |
 | `export car` | Compiles with `actool` into Assets.car, plus AppIcon.icns for macOS | `--platform macos` |
 | `passes` | One appearance's render as layered PNGs with blend modes, for Pixelmator Pro | `--appearance dark`, `--plain`, `--size 2048`, `--pixelmator` to stack them there, `--maps` to add the glass maps; see `layered-export.md` |
 | `maps` | Each glass group's height, direction, shape and edge-blur maps, as the renderer computes them | `--size 2048`, `--platform watchos`, `--generation 26`; see "Glass maps" in `layered-export.md` |
-| `patch` | Shadow, dark-edge, highlight and rim layers for crossings a group can't show, Apple's way, fitted from a reference version that it makes from the icon's Liuli crossings (or one given with `--ref`) | `[--keep-reference] [--bake] [--spot x,y] [--exclude x,y,r] [--lift x,y]`, or `--ref R.icon --upper NAME --spot x,y [--lift x,y]`; see "Crossing strokes" in `techniques.md` |
-| `export grid` | Liuli's blueprint grid as one filled SVG, from its values; no .icon needed | `-o grid.svg`, `--platform watchos`, `--color #000000`, `--line-width 12`; see `composition.md` for every value |
+| `patch` | Shadow, dark-edge, highlight and rim layers for crossings a group can't show, Apple's way, fitted from a reference version that it makes from the icon's IconCraft crossings (or one given with `--ref`) | `[--keep-reference] [--bake] [--spot x,y] [--exclude x,y,r] [--lift x,y]`, or `--ref R.icon --upper NAME --spot x,y [--lift x,y]`; see "Crossing strokes" in `techniques.md` |
+| `export grid` | IconCraft's blueprint grid as one filled SVG, from its values; no .icon needed | `-o grid.svg`, `--platform watchos`, `--color #000000`, `--line-width 12`; see `composition.md` for every value |
 | `import` | Creates an .icon from an app, an .ipa, an Assets.car, a system graphic icon, a simulator app, Calendar or Clock | `import Maps`, `import Photo --list` to search by name, `import App.ipa --list` for its icons, alternates included, and `--stack NAME` for one of them; a flat icon gets the Liquid Glass its system gives it, or stays one image with `--flat`; `import graphic NAME`, `import simulator NAME --runtime 27.2` |
-| `info` | Platforms, background, groups shown per appearance, each group's material, each layer, and Liuli-only features | |
-| `check` | Too many groups, missing assets, files and names Xcode refuses, layers without an image in some appearance, SVG strokes and invisible shapes, upscaled images, iOS and macOS values a shared icon doesn't show but Xcode builds in, Liuli-only effects | `--strict` also fails on warnings |
+| `info` | Platforms, background, groups shown per appearance, each group's material, each layer, and IconCraft-only features | |
+| `check` | Too many groups, missing assets, files and names Xcode refuses, layers without an image in some appearance, SVG strokes and invisible shapes, upscaled images, iOS and macOS values a shared icon doesn't show but Xcode builds in, IconCraft-only effects | `--strict` also fails on warnings |
 | `fix strokes` | Converts SVG strokes to outlines and removes invisible shapes | writes `X Fixed.icon` |
-| `fix files` | Fixes what Xcode can't use, as every save in Liuli does: other picture types and turned photos become upright PNGs, long names are shortened, missing images per appearance are added | writes `X Fixed.icon` |
-| `bake` | Saves Liuli-only effects into the icon as one group | writes `X Baked.icon` |
-| `verify` | Compiles with `actool`, renders each appearance with `ictool` and compares with Liuli | `-o out/` keeps the images |
+| `fix files` | Fixes what Xcode can't use, as every save in IconCraft does: other picture types and turned photos become upright PNGs, long names are shortened, missing images per appearance are added | writes `X Fixed.icon` |
+| `bake` | Saves IconCraft-only effects into the icon as one group | writes `X Baked.icon` |
+| `verify` | Compiles with `actool`, renders each appearance with `ictool` and compares with IconCraft | `-o out/` keeps the images |
 | `fit-groups` | Merges neighboring groups until four are shown | `--max N`, `--dry-run`; writes `X Fitted.icon` |
 | `split` | Splits an SVG image layer into image layers that overlay exactly where it drew, each placed and styled like the original | `--layer NAME`, `--group NAME`, `--by elements` (the default; a top-level `<g>` stays whole), `shapes` (holes stay with their shape) or `colors`; writes `X Split.icon` |
 | `link` | Makes an image layer follow a file drawn elsewhere (an SVG or picture); split linked layers follow their elements by name | `FILE --layer NAME`, `--group NAME`, `--unlink`; writes `X Linked.icon` (or `-o`, `--in-place`) |
 | `refresh` | Shows changed linked files again, keeping each layer's place and style; split parts are cut again and matched by name | Reports missing files, missing and new parts (exit 1 when something can't be followed); writes `X Refreshed.icon` (or `-o`, `--in-place`) |
-| `doctor` | Checks the private renderer, the GPU, ictool and actool still behave as Liuli expects | Run it first after a macOS or Xcode update; if a required check fails, don't trust `passes`, `maps`, `patch` or `verify` |
+| `doctor` | Checks the private renderer, the GPU, ictool and actool still behave as IconCraft expects | Run it first after a macOS or Xcode update; if a required check fails, don't trust `passes`, `maps`, `patch` or `verify` |
 | `skill install` | Installs this skill for an agent | `--dir PATH`; the default is `~/.claude/skills` |
 
 ## Pipelines
@@ -62,23 +62,23 @@ ln -s /Applications/Liuli.app/Contents/Resources/liuli /usr/local/bin/liuli
 **Build an icon from exported artwork** and set its materials and appearances:
 
 ```sh
-liuli new X.icon --group Subject=subject.svg --group Backdrop=hills.svg,sky.svg --background "linear:#8EC5FF,#1E5BD8"
-liuli set X.icon --list                                                    # every value, as set takes it
-liuli set X.icon --group Subject translucency=0.4 shadow=neutral:0.6 --in-place
-liuli set X.icon --layer Backdrop/sky glass=off --in-place
-liuli set X.icon --layer Subject/subject fill=#FFFFFF --appearance mono --in-place   # Clear and Tinted
-liuli render X.icon --appearance all --overview -o renders
+iconcraft new X.icon --group Subject=subject.svg --group Backdrop=hills.svg,sky.svg --background "linear:#8EC5FF,#1E5BD8"
+iconcraft set X.icon --list                                                    # every value, as set takes it
+iconcraft set X.icon --group Subject translucency=0.4 shadow=neutral:0.6 --in-place
+iconcraft set X.icon --layer Backdrop/sky glass=off --in-place
+iconcraft set X.icon --layer Subject/subject fill=#FFFFFF --appearance mono --in-place   # Clear and Tinted
+iconcraft render X.icon --appearance all --overview -o renders
 ```
 
-`liuli help set` lists the keys and how fills, shadows and refractivity are written. Without `--appearance` the base value changes; an appearance with its own value keeps it, and the output says so.
+`iconcraft help set` lists the keys and how fills, shadows and refractivity are written. Without `--appearance` the base value changes; an appearance with its own value keeps it, and the output says so.
 
 **Rearrange an icon's layers and groups:**
 
 ```sh
-liuli add X.icon badge.svg --new-group Badge --in-place
-liuli move X.icon --layer Backdrop/sky --new-group Sky --back --in-place
-liuli move X.icon --group Badge --below Subject --dry-run
-liuli merge X.icon --layer Backdrop/hills --layer Backdrop/trees --name land --in-place
+iconcraft add X.icon badge.svg --new-group Badge --in-place
+iconcraft move X.icon --layer Backdrop/sky --new-group Sky --back --in-place
+iconcraft move X.icon --group Badge --below Subject --dry-run
+iconcraft merge X.icon --layer Backdrop/hills --layer Backdrop/trees --name land --in-place
 ```
 
 `add`, `remove`, `move`, `duplicate` and `merge` name groups and layers as `set` does and print the new outline. Numbers count in the icon as it was before the command, so read the outline again before the next one, or use names. They write `X Edited.icon` unless `-o` or `--in-place` is given. Read the notes: a layer moved to a group with another position or scale is drawn elsewhere, and `merge` drops gradient fills that differ.
@@ -86,11 +86,11 @@ liuli merge X.icon --layer Backdrop/hills --layer Backdrop/trees --name land --i
 **Arrange the artwork and give an appearance its own image:**
 
 ```sh
-liuli align X.icon center middle --group Subject --together --in-place     # the whole subject, centered by what it draws
-liuli distribute X.icon horizontal --group Bars --in-place
-liuli fit-grid X.icon circle:820 --group Subject --in-place               # as big as the grid's large circle
-liuli rotate X.icon -12 --group Subject --in-place
-liuli replace X.icon moon.svg --layer Subject/sun --appearance dark --in-place
+iconcraft align X.icon center middle --group Subject --together --in-place     # the whole subject, centered by what it draws
+iconcraft distribute X.icon horizontal --group Bars --in-place
+iconcraft fit-grid X.icon circle:820 --group Subject --in-place               # as big as the grid's large circle
+iconcraft rotate X.icon -12 --group Subject --in-place
+iconcraft replace X.icon moon.svg --layer Subject/sun --appearance dark --in-place
 ```
 
 `align` centers by the artwork's bounds; check the result by eye, as `centering.md` explains. icon.json has no rotation or flip, so turned artwork is written as a file of its own. An image for Dark becomes a layer named “sun (Dark)” that only Dark shows, which Icon Composer can edit. Change that layer, not the original, to adjust it later. An appearance with its own position keeps it; the notes say so.
@@ -98,44 +98,44 @@ liuli replace X.icon moon.svg --layer Subject/sun --appearance dark --in-place
 **Draw simple artwork** without an SVG file:
 
 ```sh
-liuli draw X.icon rectangle size=560 corner=140 continuous=on --new-group Subject --name plate --in-place
-liuli draw X.icon star points=6 inner=0.4 size=300 --group Subject --name star --in-place
-liuli combine X.icon subtract --layer Subject/plate --layer Subject/star --name badge --in-place
-liuli draw X.icon text text=A font="SF Pro Rounded" weight=heavy font-size=400 --new-group Letter --in-place
-liuli outline X.icon --group Letter --in-place
+iconcraft draw X.icon rectangle size=560 corner=140 continuous=on --new-group Subject --name plate --in-place
+iconcraft draw X.icon star points=6 inner=0.4 size=300 --group Subject --name star --in-place
+iconcraft combine X.icon subtract --layer Subject/plate --layer Subject/star --name badge --in-place
+iconcraft draw X.icon text text=A font="SF Pro Rounded" weight=heavy font-size=400 --new-group Letter --in-place
+iconcraft outline X.icon --group Letter --in-place
 ```
 
-`liuli help draw` lists each kind's keys. Sizes are points of the 1024 pt canvas. Draw detailed or irregular artwork as an SVG and `add` it. Blueprint grids are for design work; leave them out of the delivered icon unless they are part of the design.
+`iconcraft help draw` lists each kind's keys. Sizes are points of the 1024 pt canvas. Draw detailed or irregular artwork as an SVG and `add` it. Blueprint grids are for design work; leave them out of the delivered icon unless they are part of the design.
 
 **Weave crossing strokes** that are layers of one group:
 
 ```sh
-liuli set X.icon --group Knot crossings=overlap --in-place
-liuli crossings X.icon --group Knot --weave --in-place
-liuli crossings X.icon --group Knot --list
-liuli crossings X.icon --group Knot 2=flipped --in-place
+iconcraft set X.icon --group Knot crossings=overlap --in-place
+iconcraft crossings X.icon --group Knot --weave --in-place
+iconcraft crossings X.icon --group Knot --list
+iconcraft crossings X.icon --group Knot 2=flipped --in-place
 ```
 
 Crossing numbers change when layers move, so list them again before changing one. Like the group effects below, crossings need baking.
 
-**Use what only Liuli has,** when the native properties are not enough:
+**Use what only IconCraft has,** when the native properties are not enough:
 
 ```sh
-liuli set X.icon --group Lens refractivity=0.6,0.5 dispersion=0.4 --in-place
-liuli set X.icon --group Subject translucency-fade=outside-in:0.2,0.8:ease-out --in-place
-liuli set X.icon --layer Backdrop/sky "fill=linear:#0B1E5B,#3E7BFA 60%,#FFD27A" --in-place
-liuli set X.icon --layer Subject/badge fill=layer:Backdrop/sky --in-place
-liuli intersect X.icon --layer Subject/gear --layer Subject/spokes --in-place
-liuli set X.icon bake-effects=on --in-place
+iconcraft set X.icon --group Lens refractivity=0.6,0.5 dispersion=0.4 --in-place
+iconcraft set X.icon --group Subject translucency-fade=outside-in:0.2,0.8:ease-out --in-place
+iconcraft set X.icon --layer Backdrop/sky "fill=linear:#0B1E5B,#3E7BFA 60%,#FFD27A" --in-place
+iconcraft set X.icon --layer Subject/badge fill=layer:Backdrop/sky --in-place
+iconcraft intersect X.icon --layer Subject/gear --layer Subject/spokes --in-place
+iconcraft set X.icon bake-effects=on --in-place
 ```
 
-`dispersion`, `translucency-fade` and `crossings` are group settings, the same in every appearance. Icon Composer and the system leave them out until they are baked (`liuli bake`, or `bake-effects=on` for every save), and baking serves Default and Dark only and takes one of the four groups. Gradients of several colors, `image:` and `layer:` fills are saved as a picture of the layer, which needs no baking. A highlight also takes a group. `liuli set X.icon --layer H follows=off` frees a highlight or intersection.
+`dispersion`, `translucency-fade` and `crossings` are group settings, the same in every appearance. Icon Composer and the system leave them out until they are baked (`iconcraft bake`, or `bake-effects=on` for every save), and baking serves Default and Dark only and takes one of the four groups. Gradients of several colors, `image:` and `layer:` fills are saved as a picture of the layer, which needs no baking. A highlight also takes a group. `iconcraft set X.icon --layer H follows=off` frees a highlight or intersection.
 
 **Inspect an icon,** your own or a reference:
 
 ```sh
-liuli info X.icon
-liuli render X.icon --appearance all --overview -o renders
+iconcraft info X.icon
+iconcraft render X.icon --appearance all --overview -o renders
 ```
 
 Open the overview image and show it to the person.
@@ -143,9 +143,9 @@ Open the overview image and show it to the person.
 **Study a system icon's structure** without reusing its artwork:
 
 ```sh
-liuli import Photo --list
-liuli import Photos -o Photos.icon
-liuli info Photos.icon
+iconcraft import Photo --list
+iconcraft import Photos -o Photos.icon
+iconcraft info Photos.icon
 ```
 
 Keep imported icons in a working folder, apart from the project being delivered.
@@ -153,18 +153,18 @@ Keep imported icons in a working folder, apart from the project being delivered.
 **Check before delivery:**
 
 ```sh
-liuli check X.icon                        # an svg-strokes warning leads to fix strokes
-liuli fix strokes X.icon                  # writes "X Fixed.icon"
-liuli fit-groups "X Fixed.icon"           # only for too-many-groups; writes "X Fixed Fitted.icon"
-liuli verify "X Fixed Fitted.icon" -o verify
-liuli export iconset "X Fixed Fitted.icon" --appearance all --sizes all --overview -o sizes
+iconcraft check X.icon                        # an svg-strokes warning leads to fix strokes
+iconcraft fix strokes X.icon                  # writes "X Fixed.icon"
+iconcraft fit-groups "X Fixed.icon"           # only for too-many-groups; writes "X Fixed Fitted.icon"
+iconcraft verify "X Fixed Fitted.icon" -o verify
+iconcraft export iconset "X Fixed Fitted.icon" --appearance all --sizes all --overview -o sizes
 ```
 
 **Edit an appearance by hand:**
 
 ```sh
-liuli passes X.icon --appearance dark --plain --pixelmator   # writes "X-dark Passes/" and opens it as layers
-liuli passes X.icon --plain --pixelmator --maps              # also the glass maps, in a hidden group "Maps"
+iconcraft passes X.icon --appearance dark --plain --pixelmator   # writes "X-dark Passes/" and opens it as layers
+iconcraft passes X.icon --plain --pixelmator --maps              # also the glass maps, in a hidden group "Maps"
 ```
 
 After editing, bring the merged result back as described in `layered-export.md`.
@@ -172,8 +172,8 @@ After editing, bring the merged result back as described in `layered-export.md`.
 **Compare OS 26 and OS 27:**
 
 ```sh
-liuli render X.icon --generation 26 --appearance all --overview -o g26
-liuli render X.icon --generation 27 --appearance all --overview -o g27
+iconcraft render X.icon --generation 26 --appearance all --overview -o g26
+iconcraft render X.icon --generation 27 --appearance all --overview -o g27
 ```
 
 ## JSON output
@@ -192,5 +192,5 @@ liuli render X.icon --generation 27 --appearance all --overview -o g27
 
 ## Comparing images
 
-- The renderer outputs extended-range sRGB with HDR headroom. Drawn into an ordinary Core Graphics context it is tone-mapped and about 4 levels darker. Compare images written as PNG and read back; liuli's own comparisons do this. [Measured]
-- `ictool` renders in Display P3, and liuli compares in Display P3.
+- The renderer outputs extended-range sRGB with HDR headroom. Drawn into an ordinary Core Graphics context it is tone-mapped and about 4 levels darker. Compare images written as PNG and read back; iconcraft's own comparisons do this. [Measured]
+- `ictool` renders in Display P3, and iconcraft compares in Display P3.

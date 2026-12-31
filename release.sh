@@ -1,5 +1,5 @@
 #!/bin/zsh
-# 构建已签名的 Liuli.app 和 Liuli-<version>.dmg 用于分发（.build/dist）；--notarize 会让 Apple 公证两者。
+# 构建已签名的 IconCraft.app 和 IconCraft-<version>.dmg 用于分发（.build/dist）；--notarize 会让 Apple 公证两者。
 #   ./release.sh                  build and sign with Developer ID (hardened runtime), then check the signature
 #   ./release.sh --notarize       also notarize and staple the app and the disk image
 #   ./release.sh --prebuilt <app> sign <app> (run.sh's bundle, built elsewhere: CI builds on one machine, signs on another)
@@ -26,16 +26,16 @@ IDENTITY="${VITRO_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | aw
 [ -n "$IDENTITY" ] || { echo "release.sh: no Developer ID Application identity in the keychain" >&2; exit 1; }
 VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)
 BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Resources/Info.plist)
-echo "Liuli $VERSION ($BUILD), signing with $IDENTITY"
+echo "IconCraft $VERSION ($BUILD), signing with $IDENTITY"
 
 # The bundle, as run.sh makes it (ad hoc signed), copied out so the development bundle stays as it is.
 if [ -z "$PREBUILT" ]; then
   ./run.sh --build-only >/dev/null
-  PREBUILT=.build/Liuli.app
+  PREBUILT=.build/IconCraft.app
 fi
 [ -x "$PREBUILT/Contents/Helpers/vitro-simglass" ] || { echo "release.sh: no iOS glass helper in $PREBUILT" >&2; exit 1; }
 DIST=.build/dist
-APP="$DIST/Liuli.app"
+APP="$DIST/IconCraft.app"
 rm -rf "$DIST"
 mkdir -p "$DIST"
 ditto "$PREBUILT" "$APP"
@@ -62,9 +62,9 @@ if [ $NOTARIZE = 1 ]; then
   else
     CRED=(--keychain-profile "${VITRO_NOTARY_PROFILE:-vitro-notary}")
   fi
-  ditto -c -k --keepParent "$APP" "$DIST/Liuli.zip"
-  xcrun notarytool submit "$DIST/Liuli.zip" "${CRED[@]}" --wait
-  rm "$DIST/Liuli.zip"
+  ditto -c -k --keepParent "$APP" "$DIST/IconCraft.zip"
+  xcrun notarytool submit "$DIST/IconCraft.zip" "${CRED[@]}" --wait
+  rm "$DIST/IconCraft.zip"
   xcrun stapler staple "$APP"
   spctl --assess --type execute --verbose=2 "$APP"
 fi
@@ -73,8 +73,8 @@ fi
 # signed, and with --notarize notarized and stapled too (the app inside already has its own ticket).
 DMGBUILD="${DMGBUILD:-$( [ -x .build/venv/bin/dmgbuild ] && echo .build/venv/bin/dmgbuild || command -v dmgbuild || true )}"
 [ -n "$DMGBUILD" ] || { echo "release.sh: dmgbuild is missing (python3 -m venv .build/venv && .build/venv/bin/pip install dmgbuild)" >&2; exit 1; }
-DMG="$DIST/Liuli-$VERSION.dmg"
-"$DMGBUILD" -s Resources/DMG/settings.py -D app="$APP" -D background=Resources/DMG/background.tiff Liuli "$DMG" >/dev/null
+DMG="$DIST/IconCraft-$VERSION.dmg"
+"$DMGBUILD" -s Resources/DMG/settings.py -D app="$APP" -D background=Resources/DMG/background.tiff IconCraft "$DMG" >/dev/null
 codesign --force --sign "$IDENTITY" --timestamp "$DMG"
 if [ $NOTARIZE = 1 ]; then
   xcrun notarytool submit "$DMG" "${CRED[@]}" --wait

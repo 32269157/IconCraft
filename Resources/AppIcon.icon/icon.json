@@ -1,57 +1,32 @@
 {
-  "features" : [
-    "refractivity"
-  ],
-  "fill-specializations" : [
-    {
-      "value" : {
-        "solid" : "srgb:0.16471,0.07843,0.29020,1.00000"
-      }
-    },
-    {
-      "appearance" : "dark",
-      "value" : {
-        "solid" : "srgb:0.07843,0.04314,0.23529,1.00000"
-      }
-    }
-  ],
+  "fill" : "none",
   "groups" : [
     {
+      "blur-material" : null,
       "layers" : [
         {
           "glass" : false,
           "hidden" : false,
-          "image-name" : "backdrop.png",
-          "name" : "backdrop"
+          "image-name" : "art.png",
+          "name" : "IconCraft",
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [
+              0,
+              0
+            ]
+          }
         }
       ],
-      "name" : "背景",
+      "lighting" : "individual",
       "shadow" : {
-        "kind" : "none",
+        "kind" : "neutral",
         "opacity" : 0.5
       },
+      "specular" : true,
       "translucency" : {
         "enabled" : false,
-        "value" : 0.3
-      }
-    },
-    {
-      "layers" : [
-        {
-          "glass" : false,
-          "hidden" : false,
-          "image-name" : "bead.png",
-          "name" : "bead"
-        }
-      ],
-      "name" : "琉璃珠",
-      "shadow" : {
-        "kind" : "none",
-        "opacity" : 0.5
-      },
-      "translucency" : {
-        "enabled" : false,
-        "value" : 0.3
+        "value" : 0.5
       }
     }
   ],

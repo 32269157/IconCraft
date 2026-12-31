@@ -8,9 +8,9 @@
 - **Optical and geometric centers differ.** Most subjects in Apple's icons are centered geometrically, but some solid shapes with lopsided mass, such as a house or a cloud, look balanced only after moving partway toward their centroid. Triangles and similar shapes need the same care. See `centering.md` for the methods, measurements of Apple's icons and optical size. [Measured] [Practice]
 - Apple's design templates include the app icon grid. The blueprint grid drawn on several of Apple's developer tool icons, such as Xcode and Instruments, has a related structure: a center cross from edge to edge, lines at 256 and 768 points, and four closed corner cells whose rims follow the icon's edge. [WWDC25] [Measured]
 
-### Liuli's blueprint grid
+### IconCraft's blueprint grid
 
-Liuli draws a grid with that structure from its own geometry, as a construction aid or as artwork. Insert ▸ Blueprint Grid adds it as a layer whose values can be edited in the inspector; `liuli export grid -o grid.svg` writes it as one filled SVG, and `--platform watchos` draws it for the 1088-point circle. [Measured]
+IconCraft draws a grid with that structure from its own geometry, as a construction aid or as artwork. Insert ▸ Blueprint Grid adds it as a layer whose values can be edited in the inspector; `iconcraft export grid -o grid.svg` writes it as one filled SVG, and `--platform watchos` draws it for the 1088-point circle. [Measured]
 
 | Value | Default | Meaning |
 |---|---|---|
@@ -46,6 +46,6 @@ Liuli draws a grid with that structure from its own geometry, as a construction 
 ## Small sizes
 
 - Icons appear as small as 16 pixels on macOS and in Settings, Spotlight and folders on iOS. At small sizes, details disappear, thin lines break, nearby shapes merge, and edge highlights take up more of the shape. [HIG] [Measured]
-- Check with `liuli export iconset X.icon --sizes all --overview` and inspect the smallest columns, or with `liuli render X.icon --size 32 --appearance all --overview`. Each size is rendered on its own rather than scaled down from 1024, as the system does. [Measured]
+- Check with `iconcraft export iconset X.icon --sizes all --overview` and inspect the smallest columns, or with `iconcraft render X.icon --size 32 --appearance all --overview`. Each size is rendered on its own rather than scaled down from 1024, as the system does. [Measured]
 - When a small size fails, thicken lines, remove detail, enlarge the subject, and increase the value contrast between the subject and the background. An .icon file can't swap layers by size, so the same design must work at every size.
 - The smallest common context is an app folder on the iPhone Home Screen. Check there; see `review-and-delivery.md`. [WWDC26]

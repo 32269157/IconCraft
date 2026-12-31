@@ -1,0 +1,10 @@
+#!/bin/sh
+# `iconcraft`：IconCraft 的命令行图标工具（iconcraft help）。可以链接到 PATH 中，例如：
+#   ln -s /Applications/IconCraft.app/Contents/Resources/iconcraft /usr/local/bin/iconcraft
+# 它不带窗口运行应用自身的可执行文件（`IconCraft cli …`）。
+self="$0"
+while [ -L "$self" ]; do
+  link="$(readlink "$self")"
+  case "$link" in /*) self="$link" ;; *) self="$(dirname "$self")/$link" ;; esac
+done
+exec "$(cd "$(dirname "$self")/../MacOS" && pwd)/IconCraft" cli "$@"

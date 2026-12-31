@@ -2,10 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleExecutable</key><string>Liuli</string>
-    <key>CFBundleIdentifier</key><string>io.github.jhao941.Liuli</string>
-    <key>CFBundleName</key><string>琉璃</string>
-    <key>CFBundleDisplayName</key><string>琉璃</string>
+    <key>CFBundleExecutable</key><string>IconCraft</string>
+    <key>CFBundleIdentifier</key><string>io.github.jhao941.IconCraft</string>
+    <key>CFBundleName</key><string>IconCraft</string>
+    <key>CFBundleDisplayName</key><string>IconCraft</string>
     <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
     <key>CFBundleLocalizations</key>
     <array>
