@@ -49,7 +49,7 @@ What the numbers suggest:
 
 ## Worked example: an inverted triangle
 
-Vitro's icon is an impossible triangle pointing down. Its silhouette runs from 211 to 892 points vertically, so its bounding-box center is at 552; the wide top edge pulls the centroid up to 473.
+Liuli's icon is an impossible triangle pointing down. Its silhouette runs from 211 to 892 points vertically, so its bounding-box center is at 552; the wide top edge pulls the centroid up to 473.
 
 | Placement | t | Top margin | Bottom margin | Appearance |
 |---|---|---|---|---|
@@ -66,7 +66,7 @@ The icon uses the halfway position, about 40 points above the circle-fitted posi
 3. Render the candidates side by side at large and small sizes, in the watchOS circle if the icon supports watchOS, and pick by eye with the person.
 4. When a frame such as a ring or a plate surrounds the subject, center the frame geometrically and balance only the subject inside it.
 
-Vitro doesn't offer an automatic optical-centering command. To measure a silhouette, copy the icon, set every subject layer's fill to black and its glass off, set the document fill to white, hide background groups, render it with `vitro render --generation off`, and compute the bounding box and centroid of the dark pixels.
+Liuli doesn't offer an automatic optical-centering command. To measure a silhouette, copy the icon, set every subject layer's fill to black and its glass off, set the document fill to white, hide background groups, render it with `liuli render --generation off`, and compute the bounding box and centroid of the dark pixels.
 
 ## Optical size
 
@@ -75,7 +75,7 @@ Shapes of the same width don't look the same size. A circle looks smaller than a
 - Circular subjects in system icons measure **820 points** across: Photos, Safari, Find My, System Settings, Time Machine, QuickTime Player, Migration Assistant, Fitness and others.
 - Rectangular subjects are usually **768 points** wide: Mail, Wallet, Passwords, Files, Mission Control, Print Center.
 - Circles are therefore drawn about 7 percent wider than rectangles to look equally large. [Measured]
-- Pointed shapes such as triangles and stars carry little area in their points and usually need a larger bounding box still. Vitro's triangle is 784 points wide. [Practice]
+- Pointed shapes such as triangles and stars carry little area in their points and usually need a larger bounding box still. Liuli's triangle is 784 points wide. [Practice]
 
 ## watchOS
 

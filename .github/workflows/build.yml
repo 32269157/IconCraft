@@ -1,4 +1,4 @@
-# Builds Vitro (the app bundle, with the iOS glass helper) on every push and pull request. No signing, no secrets.
+# Builds Liuli (the app bundle, with the iOS glass helper) on every push and pull request. No signing, no secrets.
 name: Build
 
 on:
@@ -28,7 +28,7 @@ jobs:
         run: ./run.sh --build-only
       - name: Check the bundle
         run: |
-          test -x .build/Vitro.app/Contents/MacOS/Vitro
-          test -x .build/Vitro.app/Contents/Helpers/vitro-simglass-host
-          test -x .build/Vitro.app/Contents/Helpers/vitro-simglass
-          .build/Vitro.app/Contents/MacOS/Vitro help >/dev/null
+          test -x .build/Liuli.app/Contents/MacOS/Liuli
+          test -x .build/Liuli.app/Contents/Helpers/vitro-simglass-host
+          test -x .build/Liuli.app/Contents/Helpers/vitro-simglass
+          .build/Liuli.app/Contents/MacOS/Liuli help >/dev/null

@@ -2,10 +2,15 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleExecutable</key><string>Vitro</string>
-    <key>CFBundleIdentifier</key><string>io.github.jhao941.Vitro</string>
-    <key>CFBundleName</key><string>Vitro</string>
-    <key>CFBundleDisplayName</key><string>Vitro</string>
+    <key>CFBundleExecutable</key><string>Liuli</string>
+    <key>CFBundleIdentifier</key><string>io.github.jhao941.Liuli</string>
+    <key>CFBundleName</key><string>琉璃</string>
+    <key>CFBundleDisplayName</key><string>琉璃</string>
+    <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>zh_CN</string>
+    </array>
     <key>CFBundlePackageType</key><string>APPL</string>
     <!-- Resources/AppIcon.icon, compiled by run.sh (actool): Assets.car for the Liquid Glass icon, AppIcon.icns before. -->
     <key>CFBundleIconName</key><string>AppIcon</string>

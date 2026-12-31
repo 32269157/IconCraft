@@ -1,5 +1,5 @@
 # A tag v<version> (matching Resources/Info.plist's CFBundleShortVersionString) builds Vitro, signs it with Developer ID,
-# has Apple notarize the app and the disk image (release.sh --notarize) and attaches Vitro-<version>.dmg to a draft
+# has Apple notarize the app and the disk image (release.sh --notarize) and attaches Liuli-<version>.dmg to a draft
 # GitHub release, to be checked and published by hand.
 #
 # Two jobs: the build needs Xcode with the SDK Package.swift names (the xcode-27 runner); signing needs any Mac, and
@@ -44,12 +44,12 @@ jobs:
       - name: Build the app bundle
         run: |
           ./run.sh --build-only
-          tar -czf "$RUNNER_TEMP/Vitro-app.tgz" -C .build Vitro.app
+          tar -czf "$RUNNER_TEMP/Liuli-app.tgz" -C .build Liuli.app
 
       - uses: actions/upload-artifact@v4
         with:
           name: vitro-app
-          path: ${{ runner.temp }}/Vitro-app.tgz
+          path: ${{ runner.temp }}/Liuli-app.tgz
           retention-days: 3
 
   release:
@@ -68,7 +68,7 @@ jobs:
       - name: Unpack the app bundle
         run: |
           mkdir -p "$RUNNER_TEMP/built"
-          tar -xzf "$RUNNER_TEMP/Vitro-app.tgz" -C "$RUNNER_TEMP/built"
+          tar -xzf "$RUNNER_TEMP/Liuli-app.tgz" -C "$RUNNER_TEMP/built"
           echo "VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)" >> "$GITHUB_ENV"
 
       - name: Install dmgbuild
@@ -100,15 +100,15 @@ jobs:
         run: |
           export NOTARY_KEY_PATH="$RUNNER_TEMP/notary.p8"
           echo "$NOTARY_KEY" | base64 --decode > "$NOTARY_KEY_PATH"
-          ./release.sh --notarize --prebuilt "$RUNNER_TEMP/built/Vitro.app"
+          ./release.sh --notarize --prebuilt "$RUNNER_TEMP/built/Liuli.app"
           rm "$NOTARY_KEY_PATH"
 
       - name: Draft the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" ".build/dist/Vitro-$VERSION.dmg" \
-            --draft --title "Vitro $VERSION" --generate-notes
+          gh release create "$GITHUB_REF_NAME" ".build/dist/Liuli-$VERSION.dmg" \
+            --draft --title "琉璃 $VERSION" --generate-notes
 
       - name: Remove the signing keychain
         if: always()

@@ -83,7 +83,7 @@ Existing .icon files draw with the new renderer without being recompiled, but re
 3. Adjust shadows for the new ring shadows.
 4. Calibrate refraction for overlapping layers, usually to moderate values that work at both large and small sizes.
 
-Compare the two renderers with `vitro render X.icon --generation 26 -o g26` and `--generation 27 -o g27`.
+Compare the two renderers with `liuli render X.icon --generation 26 -o g26` and `--generation 27 -o g27`.
 
 ## Common pitfalls
 
