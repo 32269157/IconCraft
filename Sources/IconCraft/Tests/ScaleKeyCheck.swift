@@ -9,9 +9,15 @@ extension SelfTest {
         struct Harness: View {
             @ObservedObject var model: Model
             var body: some View {
-                NumberField(value: $model.value, range: 0.01...20, step: 0.005,
-                            symbol: "arrow.down.left.and.arrow.up.right", width: 72, arrowStep: 0.01)
-                    .frame(width: 120, height: 40)
+                // As the inspector lays out its rows: the binding reads the snapshot of the value this body was given
+                // (`GroupBinder`/`LayerBinder` do the same), and a changed value rebuilds the row (Keyed + equatable).
+                let shown = model.value
+                Keyed([shown]) {
+                    NumberField(value: Binding(get: { shown }, set: { model.value = $0 }), range: 0.01...20, step: 0.005,
+                                symbol: "arrow.down.left.and.arrow.up.right", width: 72, arrowStep: 0.01)
+                }
+                .equatable()
+                .frame(width: 120, height: 40)
             }
         }
         let model = Model()

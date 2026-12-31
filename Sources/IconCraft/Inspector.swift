@@ -713,7 +713,6 @@ struct NumberField: View {
     @State private var scrubStart: Double?
     @State private var draft = ""
     @State private var typed: Double?   // a typed value out of range, applied (clamped) on Return
-    @State private var arrowMonitor: Any?
     @FocusState private var focused: Bool
     @Environment(\.inactiveValue) private var inactive
     @Environment(\.mixedValue) private var mixed
@@ -740,22 +739,6 @@ struct NumberField: View {
         draft = formatted(v)
     }
 
-    private func installArrowMonitor() {
-        guard arrowStep != nil, arrowMonitor == nil else { return }
-        arrowMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard focused, !inactive, let step = arrowStep else { return event }
-            switch event.keyCode {
-            case 126: arrowAdjust(step); return nil    // ↑
-            case 125: arrowAdjust(-step); return nil   // ↓
-            default: return event
-            }
-        }
-    }
-
-    private func removeArrowMonitor() {
-        if let m = arrowMonitor { NSEvent.removeMonitor(m); arrowMonitor = nil }
-    }
-
     var body: some View {
         HStack(spacing: 2) {
             if let symbol {
@@ -770,6 +753,8 @@ struct NumberField: View {
                     .multilineTextAlignment(.trailing)
                     .textFieldStyle(.plain)
                     .monospacedDigit()
+                    .focused($focused)
+                    .modifier(ArrowKeyModifier(step: arrowStep, enabled: !inactive, adjust: arrowAdjust))
                     .onSubmit {
                         // "nan" and "inf" read as numbers, which no field takes (NaN passed the clamp: a scale of NaN crashed).
                         if let v = Double(draft.replacingOccurrences(of: ",", with: ".")), v.isFinite { value = min(max(v / factor, range.lowerBound), range.upperBound) }
@@ -786,6 +771,7 @@ struct NumberField: View {
                     .textFieldStyle(.plain)
                     .monospacedDigit()
                     .focused($focused)
+                    .modifier(ArrowKeyModifier(step: arrowStep, enabled: !inactive, adjust: arrowAdjust))
                     .onChange(of: draft) { _, text in
                         guard focused else { return }
                         let cleaned = text.replacingOccurrences(of: ",", with: ".")
@@ -819,9 +805,30 @@ struct NumberField: View {
             if !mixed && (!focused || scrubStart != nil) { draft = formatted(v) }
         }
         .onChange(of: focused) { _, now in
-            if now { installArrowMonitor() } else { removeArrowMonitor() }
+            if !now && !mixed && typed == nil { draft = formatted(value) }
         }
-        .onDisappear { removeArrowMonitor() }
+    }
+}
+
+/// Handles ↑ / ↓ for a focused number field: the step is applied to the current value, and the key never reaches the
+/// editor (where it would only move the caret).
+private struct ArrowKeyModifier: ViewModifier {
+    let step: Double?
+    let enabled: Bool
+    let adjust: (Double) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onKeyPress(.upArrow) {
+                guard enabled, let s = step else { return .ignored }
+                adjust(s)
+                return .handled
+            }
+            .onKeyPress(.downArrow) {
+                guard enabled, let s = step else { return .ignored }
+                adjust(-s)
+                return .handled
+            }
     }
 }
 
