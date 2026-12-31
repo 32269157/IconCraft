@@ -708,12 +708,53 @@ struct NumberField: View {
     var symbol: String? = nil
     var width: CGFloat = 72
     var digits = 1   // decimals shown at most
+    /// Step for the Up/Down arrow keys while the field is focused, in the stored value (nil: arrows move the caret only).
+    var arrowStep: Double? = nil
     @State private var scrubStart: Double?
     @State private var draft = ""
     @State private var typed: Double?   // a typed value out of range, applied (clamped) on Return
+    @State private var arrowMonitor: Any?
     @FocusState private var focused: Bool
     @Environment(\.inactiveValue) private var inactive
     @Environment(\.mixedValue) private var mixed
+
+    /// The value as the field shows it (up to `digits` decimals, no grouping separators).
+    private func formatted(_ v: Double) -> String {
+        guard v.isFinite else { return "" }
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        f.usesGroupingSeparator = false
+        f.minimumFractionDigits = 0
+        f.maximumFractionDigits = digits
+        f.locale = Locale(identifier: "en_US_POSIX")
+        return f.string(from: NSNumber(value: v * factor)) ?? String(v * factor)
+    }
+
+    /// Up/Down arrows nudge the value by `arrowStep` (Icon Composer's scale field: 1 % a press), clamped to `range`.
+    /// The field shows a string while edited (a value-bound TextField keeps showing the old number during editing, so the
+    /// new one was invisible and the field lost editing after a press): rewrite `draft` too so each press is seen at once.
+    private func arrowAdjust(_ delta: Double) {
+        let v = min(max((typed ?? value) + delta, range.lowerBound), range.upperBound)
+        typed = nil
+        value = v
+        draft = formatted(v)
+    }
+
+    private func installArrowMonitor() {
+        guard arrowStep != nil, arrowMonitor == nil else { return }
+        arrowMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard focused, !inactive, let step = arrowStep else { return event }
+            switch event.keyCode {
+            case 126: arrowAdjust(step); return nil    // ↑
+            case 125: arrowAdjust(-step); return nil   // ↓
+            default: return event
+            }
+        }
+    }
+
+    private func removeArrowMonitor() {
+        if let m = arrowMonitor { NSEvent.removeMonitor(m); arrowMonitor = nil }
+    }
 
     var body: some View {
         HStack(spacing: 2) {
@@ -735,23 +776,31 @@ struct NumberField: View {
                         draft = ""
                     }
             } else {
-                // The field writes the value at every keystroke. One out of range stays in the field, unapplied, until
-                // Return clamps and applies it (leaving the field drops it): clamped at once, the "1" of "12" in a
-                // 2…20 field became 2 and the field read "2", then "25". The binding must give the typed value back,
-                // or the field reverts to the old one before Return. The number format reads "NaN" (and "∞") as a number:
-                // dropped, the field goes back to the value (NaN passed the clamp below: a scale of NaN crashed).
-                TextField("", value: Binding(get: { (typed ?? value) * factor }, set: {
-                    let v = $0 / factor
-                    guard v.isFinite else { typed = nil; return }
-                    if range.contains(v) { typed = nil; value = v } else { typed = v }
-                }), format: .number.precision(.fractionLength(0...digits)).grouping(.never))
+                // The field edits a string and writes the value at every keystroke. One out of range stays in the field,
+                // unapplied, until Return clamps and applies it (leaving the field drops it): clamped at once, the "1" of
+                // "12" in a 2…20 field became 2 and the field read "2", then "25". A string field (not one bound to the
+                // value) shows the number an arrow press, a drag or a reset puts in it while it is being edited.
+                TextField("", text: $draft)
                     .labelsHidden()   // outside a LabeledContent, a Form would give the empty label a column
                     .multilineTextAlignment(.trailing)
                     .textFieldStyle(.plain)
                     .monospacedDigit()
                     .focused($focused)
-                    .onSubmit { if let t = typed { typed = nil; value = min(max(t, range.lowerBound), range.upperBound) } }
-                    .onChange(of: focused) { if !focused { typed = nil } }
+                    .onChange(of: draft) { _, text in
+                        guard focused else { return }
+                        let cleaned = text.replacingOccurrences(of: ",", with: ".")
+                        // "nan" and "inf" read as numbers, which no field takes (NaN passed the clamp: a scale of NaN crashed).
+                        guard let shown = Double(cleaned), shown.isFinite else { typed = nil; return }
+                        let v = shown / factor
+                        if range.contains(v) { typed = nil; value = v } else { typed = v }
+                    }
+                    .onSubmit {
+                        if let t = typed { typed = nil; value = min(max(t, range.lowerBound), range.upperBound) }
+                        draft = formatted(value)
+                    }
+                    .onChange(of: focused) { _, now in
+                        if !now { typed = nil; draft = formatted(value) }
+                    }
             }
             if !unit.isEmpty { Text(unit).foregroundStyle(.secondary).font(.system(size: 11)).padding(.leading, 3) }
         }
@@ -761,8 +810,18 @@ struct NumberField: View {
         .opacity(inactive ? 0.5 : 1)   // as an appearance's dimmed value (VariantRows)
         .gesture(DragGesture(minimumDistance: 3).onChanged { g in
             if scrubStart == nil { scrubStart = value; typed = nil }
-            value = min(max((scrubStart ?? value) + Double(g.translation.width) * step, range.lowerBound), range.upperBound)
+            let v = min(max((scrubStart ?? value) + Double(g.translation.width) * step, range.lowerBound), range.upperBound)
+            value = v
+            if !mixed { draft = formatted(v) }
         }.onEnded { _ in scrubStart = nil })
+        .onAppear { if !mixed && draft != formatted(value) { draft = formatted(value) } }
+        .onChange(of: value) { _, v in
+            if !mixed && (!focused || scrubStart != nil) { draft = formatted(v) }
+        }
+        .onChange(of: focused) { _, now in
+            if now { installArrowMonitor() } else { removeArrowMonitor() }
+        }
+        .onDisappear { removeArrowMonitor() }
     }
 }
 
@@ -1082,7 +1141,7 @@ struct LayoutRow: View {
                             .environment(\.mixedValue, false)
                             .help("旋转")
                     }
-                    NumberField(value: $scale, range: 0.01...20, step: 0.005, symbol: "arrow.down.left.and.arrow.up.right", width: rotation == nil ? 72 : 70)
+                    NumberField(value: $scale, range: 0.01...20, step: 0.005, symbol: "arrow.down.left.and.arrow.up.right", width: rotation == nil ? 72 : 70, arrowStep: 0.01)
                         .environment(\.mixedValue, mixed.scale)
                         .help("缩放")
                 }

@@ -1115,6 +1115,7 @@ enum SelfTest {
         if let input = value("--rotatecheck"), let out = value("--rotateout") { MainActor.assumeIsolated { runRotateCheck(input, out) }; return true }
         if arguments.contains("--sceneappearancecheck") { MainActor.assumeIsolated { runSceneAppearanceCheck() }; return true }
         if arguments.contains("--glasspresetcheck") { MainActor.assumeIsolated { runGlassPresetCheck() }; return true }
+        if arguments.contains("--scalekeycheck") { MainActor.assumeIsolated { runScaleKeyCheck() }; return true }
         if arguments.contains("--ringcheck") { runRingCheck(); return true }
         if arguments.contains("--highlightcheck") { runHighlightCheck(); return true }
         if arguments.contains("--strokeconvert") { runStrokeConvert(); return true }
