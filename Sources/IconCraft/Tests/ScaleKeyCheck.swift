@@ -102,6 +102,64 @@ extension SelfTest {
         key(125)
         check("Down clamps at 0.01", abs(model.value - 0.01) < 1e-9, String(format: "%.4f (shown %@)", model.value, shown()))
 
+        // A point field (x / y): 1 pt a press, clamped to its range, with the same stale-snapshot binding.
+        window.orderOut(nil)
+        final class PModel: ObservableObject { @Published var value = 12.0 }
+        struct PointHarness: View {
+            @ObservedObject var model: PModel
+            var body: some View {
+                let shown = model.value
+                Keyed([shown]) {
+                    NumberField(value: Binding(get: { shown }, set: { model.value = $0 }), unit: "pt", factor: 1,
+                                range: -20000...20000, step: 1, prefix: "x", width: 70, arrowStep: 1)
+                }
+                .equatable()
+                .frame(width: 120, height: 40)
+            }
+        }
+        let pmodel = PModel()
+        let phost = NSHostingView(rootView: PointHarness(model: pmodel))
+        let pwindow = NSWindow(contentRect: NSRect(x: 240, y: 240, width: 120, height: 40), styleMask: [.titled], backing: .buffered, defer: false)
+        pwindow.contentView = phost
+        pwindow.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        pump(0.6)
+        func pfield(in v: NSView) -> NSTextField? {
+            if let tf = v as? NSTextField { return tf }
+            for s in v.subviews { if let f = pfield(in: s) { return f } }
+            return nil
+        }
+        guard let ptf = pfield(in: phost) else { print("FAIL: no point text field"); exit(1) }
+        let ploc = ptf.convert(NSPoint(x: ptf.bounds.midX, y: ptf.bounds.midY), to: nil)
+        for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            if let e = NSEvent.mouseEvent(with: t, location: ploc, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                          windowNumber: pwindow.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: t == .leftMouseDown ? 1 : 0) {
+                NSApp.postEvent(e, atStart: false)
+            }
+            pump(0.15)
+        }
+        pump(0.3)
+        if !(pwindow.firstResponder is NSTextView) { pwindow.makeFirstResponder(ptf); pump(0.3) }
+        func pshown() -> String {
+            guard let f = pfield(in: phost) else { return "?" }
+            if let ed = f.currentEditor() as? NSTextView, !ed.string.isEmpty { return ed.string }
+            return f.stringValue
+        }
+        func pkey(_ code: UInt16) {
+            let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                     windowNumber: pwindow.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!
+            NSApp.postEvent(e, atStart: false)
+            pump(0.3)
+        }
+        check("x start", abs(pmodel.value - 12) < 1e-9, "\(pmodel.value) shown \(pshown())")
+        pkey(126); pkey(126)
+        check("x Up twice", abs(pmodel.value - 14) < 1e-9, "\(pmodel.value) shown \(pshown())")
+        check("x shows 14", pshown() == "14", pshown())
+        pkey(125)
+        check("x Down once", abs(pmodel.value - 13) < 1e-9, "\(pmodel.value) shown \(pshown())")
+        pmodel.value = 19999.5; pump(0.3); pkey(126)
+        check("x clamps at 20000", abs(pmodel.value - 20000) < 1e-9, "\(pmodel.value) shown \(pshown())")
+
         print(failed ? "scalekeycheck: FAILED" : "scalekeycheck: PASSED")
         exit(failed ? 1 : 0)
     }

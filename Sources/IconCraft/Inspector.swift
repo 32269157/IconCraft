@@ -1137,14 +1137,14 @@ struct LayoutRow: View {
         LabeledContent {
             VStack(alignment: .trailing, spacing: 4) {
                 HStack(spacing: 8) {
-                    NumberField(value: $x, unit: "pt", factor: 1, range: -20000...20000, step: 1, prefix: "x", width: 70)
+                    NumberField(value: $x, unit: "pt", factor: 1, range: -20000...20000, step: 1, prefix: "x", width: 70, arrowStep: 1)
                         .environment(\.mixedValue, mixed.x)
-                    NumberField(value: $y, unit: "pt", factor: 1, range: -20000...20000, step: 1, prefix: "y", width: 70)
+                    NumberField(value: $y, unit: "pt", factor: 1, range: -20000...20000, step: 1, prefix: "y", width: 70, arrowStep: 1)
                         .environment(\.mixedValue, mixed.y)
                 }
                 HStack(spacing: 8) {
                     if let rotation {
-                        NumberField(value: rotation, unit: "°", factor: 1, range: -180...180, step: 1, symbol: "rotate.right", width: 70)
+                        NumberField(value: rotation, unit: "°", factor: 1, range: -180...180, step: 1, symbol: "rotate.right", width: 70, arrowStep: 1)
                             .environment(\.mixedValue, false)
                             .help("旋转")
                     }
@@ -1154,8 +1154,8 @@ struct LayoutRow: View {
                 }
                 if let stretch {
                     HStack(spacing: 8) {
-                        NumberField(value: stretch.width, range: 0.01...20, step: 0.005, symbol: "arrow.left.and.right", width: 70, digits: 0)
-                        NumberField(value: stretch.height, range: 0.01...20, step: 0.005, symbol: "arrow.up.and.down", width: 70, digits: 0)
+                        NumberField(value: stretch.width, range: 0.01...20, step: 0.005, symbol: "arrow.left.and.right", width: 70, digits: 0, arrowStep: 0.01)
+                        NumberField(value: stretch.height, range: 0.01...20, step: 0.005, symbol: "arrow.up.and.down", width: 70, digits: 0, arrowStep: 0.01)
                     }
                     .environment(\.mixedValue, false)
                     .help("拉伸")
